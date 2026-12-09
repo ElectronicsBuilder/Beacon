@@ -1291,7 +1291,7 @@ class App(ctk.CTk):
     def _part_values(self) -> list[str]:
         scenes = [f"scene:{s}" for s in SCENES if s != "none"]
         pics = [f"pic:{p['id']}" for p in self.pictures]
-        return ["normal", "off"] + scenes + pics
+        return ["normal", "off", "random", "scene:random", "pic:random"] + scenes + pics
 
     def _build_show(self, tab) -> None:
         f = self._section(tab, "Steps (played in order, then again from the top)")
@@ -1328,7 +1328,9 @@ class App(ctk.CTk):
         n = len(self.show_rows)
         self.show_add_row.grid(row=2 + n, column=0, columnspan=8, sticky="w")
         text = ("A half shows: normal = the normal screen's lines (with its messages), a scene, a picture, "
-                "or off. The same scene or full-screen picture on both halves fills the whole screen.")
+                "or off. The same scene or full-screen picture on both halves fills the whole screen.\n"
+                "random = a random scene or picture, scene:random / pic:random = a random scene / picture; "
+                "a new pick each time the step comes round.")
         if not self.pictures:
             text += "  Add pictures on the Pictures page."
         self.show_info.configure(text=text)

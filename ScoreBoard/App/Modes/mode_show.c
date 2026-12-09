@@ -22,6 +22,7 @@
 #include "keys.h"
 #include "log.h"
 #include "cmsis_os.h"
+#include "app_hal.h"
 #include <string.h>
 
 #define FADE_FRAMES   8u
@@ -98,6 +99,56 @@ static void P_DrawEmpty(void)
 }
 
 /* the picture as one full-screen image when both halves show the same tall picture */
+/* ------------------------------------------------------------ random parts */
+
+static ShowPart last_pick[2];             /* top, bottom: not the same twice in a row */
+
+static uint32_t P_Rand(uint32_t n)
+{
+  uint32_t v = 0;
+  if (HAL_RNG_GenerateRandomNumber(&hrng, &v) != HAL_OK) v = osKernelGetTickCount() * 2654435761u;
+  return n ? v % n : 0u;
+}
+
+static ShowPart P_RandomScene(void)
+{
+  return (ShowPart){ SHOW_PART_SCENE, (uint8_t)(1u + P_Rand(SCENE_COUNT - 1u)) };
+}
+
+static ShowPart P_RandomPic(void)
+{
+  int n = Pic_Count();
+  if (n == 0) return P_RandomScene();                     /* no pictures yet: a scene */
+  return (ShowPart){ SHOW_PART_PIC, Pic_At((int)P_Rand((uint32_t)n))->id };
+}
+
+/* a fixed part for a random one (tries again to avoid repeating the last pick) */
+static ShowPart P_Pick(ShowPart p, int half)
+{
+  int is_random = p.kind == SHOW_PART_RANDOM ||
+                  ((p.kind == SHOW_PART_SCENE || p.kind == SHOW_PART_PIC) && p.arg == SHOW_ARG_RANDOM);
+  if (!is_random) return p;
+  ShowPart r = p;
+  for (int tries = 0; tries < 4; tries++)
+  {
+    if (p.kind == SHOW_PART_SCENE) r = P_RandomScene();
+    else if (p.kind == SHOW_PART_PIC) r = P_RandomPic();
+    else r = (Pic_Count() > 0 && P_Rand(2) == 0u) ? P_RandomPic() : P_RandomScene();
+    if (r.kind != last_pick[half].kind || r.arg != last_pick[half].arg) break;
+  }
+  last_pick[half] = r;
+  return r;
+}
+
+/* the step with its random parts chosen; the same random part on both halves is one pick */
+static void P_Resolve(const ShowStep *s, ShowStep *r)
+{
+  *r = *s;
+  r->top = P_Pick(s->top, 0);
+  if (s->bottom.kind == s->top.kind && s->bottom.arg == s->top.arg) r->bottom = r->top;
+  else r->bottom = P_Pick(s->bottom, 1);
+}
+
 static int P_FullPic(const ShowStep *s)
 {
   const PicInfo *p;
@@ -115,7 +166,9 @@ static void P_Begin(int index)
     P_DrawEmpty();
     return;
   }
-  const ShowStep *s = &plan.step[cur];
+  ShowStep resolved;
+  P_Resolve(&plan.step[cur], &resolved);
+  const ShowStep *s = &resolved;
   const int32_t half = HEIGHT / 2;
   uint8_t mask = (uint8_t)((s->top.kind == SHOW_PART_NORMAL ? BANDS_TOP : 0u) |
                            (s->bottom.kind == SHOW_PART_NORMAL ? BANDS_BOTTOM : 0u));

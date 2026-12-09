@@ -12,7 +12,11 @@
  *                 plasma fire warp hearts balloons
  *   pic:<id>      a stored picture (pic list)
  *   off           dark
+ *   scene:random  a random scene, picked again each time the step comes
+ *   pic:random    a random stored picture
+ *   random        a random scene or picture (half the time each)
  * The same scene or full-screen picture on both halves plays over the whole
+ * screen; the same random choice on both halves picks once for the whole
  * screen.
  *
  * Text form of a step (console "show add"):
@@ -25,12 +29,14 @@
 #include <stdint.h>
 #include <stddef.h>
 
-typedef enum { SHOW_PART_NORMAL, SHOW_PART_SCENE, SHOW_PART_PIC, SHOW_PART_OFF, SHOW_PART_COUNT } ShowPartKind;
+typedef enum { SHOW_PART_NORMAL, SHOW_PART_SCENE, SHOW_PART_PIC, SHOW_PART_OFF, SHOW_PART_RANDOM,
+               SHOW_PART_COUNT } ShowPartKind;   /* new kinds at the end: stored */
+#define SHOW_ARG_RANDOM 0u            /* scene / pic with arg 0 = a random one */
 typedef enum { SHOW_SCR_CLOCK, SHOW_SCR_COUNTDOWN, SHOW_SCR_COUNTUP, SHOW_SCR_COUNT } ShowScreen;
 
 typedef struct {
   uint8_t kind;                 /* ShowPartKind */
-  uint8_t arg;                  /* SceneId or picture id */
+  uint8_t arg;                  /* SceneId or picture id; SHOW_ARG_RANDOM = random */
 } ShowPart;
 
 typedef struct {

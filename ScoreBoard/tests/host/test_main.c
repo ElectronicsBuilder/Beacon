@@ -420,6 +420,15 @@ static void test_show_plan(void)
   CHECK(ShowPart_Parse("pic:3", &p) == 0 && p.kind == SHOW_PART_PIC && p.arg == 3);
   CHECK(ShowPart_Parse("pic:", &p) != 0 && ShowPart_Parse("pic:0", &p) != 0 && ShowPart_Parse("pic:3x", &p) != 0);
   CHECK(ShowPart_Parse("fireworks", &p) != 0);
+  CHECK(ShowPart_Parse("random", &p) == 0 && p.kind == SHOW_PART_RANDOM);
+  ShowPart_Format(&p, text, sizeof text);
+  CHECK(strcmp(text, "random") == 0);
+  CHECK(ShowPart_Parse("scene:random", &p) == 0 && p.kind == SHOW_PART_SCENE && p.arg == SHOW_ARG_RANDOM);
+  ShowPart_Format(&p, text, sizeof text);
+  CHECK(strcmp(text, "scene:random") == 0);
+  CHECK(ShowPart_Parse("pic:random", &p) == 0 && p.kind == SHOW_PART_PIC && p.arg == SHOW_ARG_RANDOM);
+  ShowPart_Format(&p, text, sizeof text);
+  CHECK(strcmp(text, "pic:random") == 0);
 
   ShowStep s;
   char a0[] = "20", a1[] = "scene:fireworks", a2[] = "normal", a3[] = "clock", a4[] = "cut";

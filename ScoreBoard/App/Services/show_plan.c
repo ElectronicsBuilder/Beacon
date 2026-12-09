@@ -27,6 +27,9 @@ int ShowPart_Parse(const char *text, ShowPart *p)
 {
   if (strcmp(text, "normal") == 0) { *p = (ShowPart){ SHOW_PART_NORMAL, 0 }; return 0; }
   if (strcmp(text, "off") == 0)    { *p = (ShowPart){ SHOW_PART_OFF, 0 }; return 0; }
+  if (strcmp(text, "random") == 0) { *p = (ShowPart){ SHOW_PART_RANDOM, 0 }; return 0; }
+  if (strcmp(text, "scene:random") == 0) { *p = (ShowPart){ SHOW_PART_SCENE, SHOW_ARG_RANDOM }; return 0; }
+  if (strcmp(text, "pic:random") == 0)   { *p = (ShowPart){ SHOW_PART_PIC, SHOW_ARG_RANDOM }; return 0; }
   if (strncmp(text, "scene:", 6) == 0)
   {
     int s = EndPlan_SceneFind(text + 6);
@@ -50,8 +53,15 @@ void ShowPart_Format(const ShowPart *p, char *text, size_t len)
   switch (p->kind)
   {
     case SHOW_PART_NORMAL: snprintf(text, len, "normal"); break;
-    case SHOW_PART_SCENE:  snprintf(text, len, "scene:%s", EndPlan_SceneName((SceneId)p->arg)); break;
-    case SHOW_PART_PIC:    snprintf(text, len, "pic:%u", p->arg); break;
+    case SHOW_PART_SCENE:
+      if (p->arg == SHOW_ARG_RANDOM) snprintf(text, len, "scene:random");
+      else snprintf(text, len, "scene:%s", EndPlan_SceneName((SceneId)p->arg));
+      break;
+    case SHOW_PART_PIC:
+      if (p->arg == SHOW_ARG_RANDOM) snprintf(text, len, "pic:random");
+      else snprintf(text, len, "pic:%u", p->arg);
+      break;
+    case SHOW_PART_RANDOM: snprintf(text, len, "random"); break;
     default:               snprintf(text, len, "off"); break;
   }
 }
