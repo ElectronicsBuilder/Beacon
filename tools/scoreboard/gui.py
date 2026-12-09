@@ -18,7 +18,7 @@ import customtkinter as ctk
 from .client import BAND_ITEMS, COLOURS, MODES, SCENES, SCREENS, CommandError, Message, ScoreBoard, quote
 from .link import BleLink, LinkError, SerialLink, ble_scan, serial_ports
 from .preview import CHARS, Matrix, PreviewData, render_message, render_screen
-from .picture import SIZES, convert
+from .picture import SIZES, convert, panel_light
 from . import theme
 from .theme import C, ICON
 
@@ -1447,21 +1447,40 @@ class App(ctk.CTk):
         self.pic_colours_lbl.grid(row=4, column=3, sticky="w")
         ctk.CTkLabel(g, text="Saturation").grid(row=5, column=0, padx=12, pady=4, sticky="w")
         self.pic_sat = ctk.CTkSlider(g, from_=0.5, to=2.0, number_of_steps=15, width=260)
-        self.pic_sat.set(1.2)
+        self.pic_sat.set(1.4)
         self.pic_sat.bind("<ButtonRelease-1>", lambda _e: self._pic_convert())
         self.pic_sat.grid(row=5, column=1, columnspan=2, padx=6, pady=4, sticky="w")
+        conv = lambda _e=None: self._pic_convert()
+        self.pic_led = ctk.BooleanVar(value=True)
+        ctk.CTkCheckBox(g, text="Optimise for the LEDs (lift shadows, contrast, sharpen)", variable=self.pic_led,
+                        command=conv).grid(row=11, column=1, columnspan=4, padx=6, pady=4, sticky="w")
+        self.pic_dither = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(g, text="Dither (smoother colours, but speckled on LEDs)", variable=self.pic_dither,
+                        command=conv).grid(row=12, column=1, columnspan=4, padx=6, pady=4, sticky="w")
+        for row, (label, attr, lo, hi, val) in enumerate((("Zoom", "pic_zoom", 1.0, 3.0, 1.0),
+                                                          ("Left / right", "pic_cx", 0.0, 1.0, 0.5),
+                                                          ("Up / down", "pic_cy", 0.0, 1.0, 0.35))):
+            ctk.CTkLabel(g, text=label).grid(row=13 + row, column=0, padx=12, pady=4, sticky="w")
+            sl = ctk.CTkSlider(g, from_=lo, to=hi, number_of_steps=40, width=260)
+            sl.set(val)
+            sl.bind("<ButtonRelease-1>", conv)
+            sl.grid(row=13 + row, column=1, columnspan=2, padx=6, pady=4, sticky="w")
+            setattr(self, attr, sl)
+        ctk.CTkLabel(g, text="Zoom and position choose the part of the photo that fills the screen (Fill).",
+                     text_color=C["faint"], font=theme.font(11)).grid(row=16, column=1, columnspan=4, padx=6,
+                                                                        pady=(0, 4), sticky="w")
         ctk.CTkLabel(g, text="Name").grid(row=6, column=0, padx=12, pady=4, sticky="w")
         self.pic_name = ctk.CTkEntry(g, width=260, placeholder_text="up to 19 characters")
         self.pic_name.grid(row=6, column=1, columnspan=2, padx=6, pady=4, sticky="w")
         self.pic_upload_btn = self._icon_button(g, ICON["upload"], "Upload to the board", self._pic_upload, width=200)
-        self.pic_upload_btn.grid(row=7, column=0, columnspan=2, padx=12, pady=(8, 4), sticky="w")
+        self.pic_upload_btn.grid(row=20, column=0, columnspan=2, padx=12, pady=(8, 4), sticky="w")
         self.pic_progress = ctk.CTkProgressBar(g, width=300)
         self.pic_progress.set(0)
-        self.pic_progress.grid(row=7, column=2, columnspan=3, padx=6, pady=(8, 4), sticky="w")
+        self.pic_progress.grid(row=20, column=2, columnspan=3, padx=6, pady=(8, 4), sticky="w")
         self.pic_info = ctk.CTkLabel(g, text="", text_color=C["faint"], font=theme.font(11), justify="left")
-        self.pic_info.grid(row=8, column=0, columnspan=6, padx=12, pady=(0, 6), sticky="w")
-        ctk.CTkLabel(f, text="PREVIEW (AS ON THE BOARD)", font=theme.font(11, "bold"), text_color=C["muted"]).grid(
-            row=2, column=0, padx=12, pady=(6, 2), sticky="w")
+        self.pic_info.grid(row=21, column=0, columnspan=6, padx=12, pady=(0, 6), sticky="w")
+        ctk.CTkLabel(f, text="PREVIEW (AS THE LED PANEL SHOWS IT)", font=theme.font(11, "bold"),
+                     text_color=C["muted"]).grid(row=2, column=0, padx=12, pady=(6, 2), sticky="w")
         self.pic_preview = ctk.CTkLabel(f, text="")
         self.pic_preview.grid(row=3, column=0, padx=12, pady=(0, 12), sticky="w")
         self._pic_render(None)
@@ -1523,7 +1542,8 @@ class App(ctk.CTk):
         size = "full" if self.pic_size.get().startswith("Full") else "half"
         fit = "fit" if self.pic_fit.get().startswith("Fit") else "fill"
         self.pic_conv = convert(self.pic_src, size, fit, int(self.pic_colours.get()), self.pic_sat.get(),
-                                name=self.pic_name.get())
+                                name=self.pic_name.get(), led=self.pic_led.get(), zoom=self.pic_zoom.get(),
+                                cx=self.pic_cx.get(), cy=self.pic_cy.get(), dither=self.pic_dither.get())
         n = len(self.pic_conv.data())
         secs = n / 150                           # ~150 bytes/s over Bluetooth, much faster over USB
         self.pic_info.configure(text=f"{self.pic_conv.w} x {self.pic_conv.h}, {len(self.pic_conv.palette)} colours, "
@@ -1536,7 +1556,7 @@ class App(ctk.CTk):
             y0 = 0 if pic.h == 64 else 0
             for y in range(pic.h):
                 for x in range(pic.w):
-                    m.set(x, y0 + y, pic.palette[pic.pixels[y * pic.w + x]])
+                    m.set(x, y0 + y, panel_light(pic.palette[pic.pixels[y * pic.w + x]]))   # as the LEDs show it
         img = m.image(PREVIEW_SCALE, False)
         self._pic_img = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
         self.pic_preview.configure(image=self._pic_img)
