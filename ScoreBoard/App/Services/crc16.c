@@ -5,8 +5,12 @@
 
 uint16_t Crc16(const void *data, size_t len)
 {
+  return Crc16Update(0xFFFFu, data, len);
+}
+
+uint16_t Crc16Update(uint16_t crc, const void *data, size_t len)
+{
   const uint8_t *p = (const uint8_t *)data;
-  uint16_t crc = 0xFFFFu;
   while (len--)
   {
     crc ^= (uint16_t)(*p++ << 8);

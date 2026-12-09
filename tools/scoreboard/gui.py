@@ -17,7 +17,8 @@ import customtkinter as ctk
 
 from .client import BAND_ITEMS, COLOURS, MODES, SCENES, SCREENS, CommandError, Message, ScoreBoard, quote
 from .link import BleLink, LinkError, SerialLink, ble_scan, serial_ports
-from .preview import CHARS, PreviewData, render_message, render_screen
+from .preview import CHARS, Matrix, PreviewData, render_message, render_screen
+from .picture import SIZES, convert
 from . import theme
 from .theme import C, ICON
 
@@ -139,6 +140,8 @@ PAGES = [
     ("countdown", "Countdown", "countdown", "Count down to a date, the texts, what happens at zero"),
     ("countup", "Count-up", "countup", "Count up from now or from a date"),
     ("messages", "Messages", "messages", "The message list, its order and timing"),
+    ("show", "Show", "show", "Slideshow: effects, pictures and screens in turns (F6)"),
+    ("pictures", "Pictures", "pictures", "Pictures for the show: load, preview, upload"),
     ("game", "Game", "game", "Ping-pong players and score"),
     ("console", "Console", "console", "Type board commands (help lists them)"),
     ("settings", "Settings", "settings", "Clock, Bluetooth, board"),
@@ -168,6 +171,10 @@ class App(ctk.CTk):
         self.cd: dict[str, str] = {}
         self.cu: dict[str, str] = {}
         self.editing_id: int | None = None
+        self.pictures: list[dict] = []
+        self.pic_summary: dict[str, str] = {}
+        self.pic_src = None                 # PIL image chosen on the Pictures page
+        self.pic_conv = None                # its converted picture.Picture
         self.rows = 64              # until the board says otherwise (info: matrix=128x64)
         self.top_fault = False      # info: top_fault=1 on the old board
         self.page = None
@@ -186,8 +193,8 @@ class App(ctk.CTk):
 
     def _bind_keys(self) -> None:
         """VS Code like: Ctrl+1..8 pages, Ctrl+B side bar, Ctrl+` console."""
-        for i, (key, *_rest) in enumerate(PAGES):
-            self.bind_all(f"<Control-Key-{i + 1}>", lambda _e, k=key: self.show_page(k))
+        for i, (key, *_rest) in enumerate(PAGES[:10]):
+            self.bind_all(f"<Control-Key-{(i + 1) % 10}>", lambda _e, k=key: self.show_page(k))
         self.bind_all("<Control-b>", lambda _e: self.toggle_sidebar())
         self.bind_all("<Control-grave>", lambda _e: self.show_page("console"))
 
@@ -252,7 +259,7 @@ class App(ctk.CTk):
                      anchor="w").pack(fill="x", padx=16, pady=(16, 6))
 
     def _activity_item(self, parent, key: str, title: str, icon: str) -> ActivityItem:
-        n = [p[0] for p in PAGES].index(key) + 1
+        n = ([p[0] for p in PAGES].index(key) + 1) % 10
         item = ActivityItem(parent, ICON[icon], f"{title}  (Ctrl+{n})", lambda k=key: self.show_page(k))
         self.activity[key] = item
         return item
@@ -327,7 +334,7 @@ class App(ctk.CTk):
             lbl.grid(row=i, column=1, sticky="w", padx=(12, 0))
             self.info_labels[key] = lbl
 
-        ctk.CTkLabel(sb, text="Ctrl+1..8 pages    Ctrl+B side bar", font=theme.font(11),
+        ctk.CTkLabel(sb, text="Ctrl+1..0 pages    Ctrl+B side bar", font=theme.font(11),
                      text_color=C["faint"]).pack(side="bottom", anchor="w", padx=16, pady=10)
 
     def toggle_sidebar(self) -> None:
@@ -475,6 +482,7 @@ class App(ctk.CTk):
                 "cd": self.sb.run("cd").kv(), "cu": self.sb.run("cu").kv(),
                 "after": self.sb.run("cd after").kv(),
                 "led": self.sb.run("led").kv(),
+                "pics": self.sb.pictures(), "show": self.sb.show(),
             }
 
         def done(r):
@@ -498,6 +506,9 @@ class App(ctk.CTk):
             self._fill_timers()
             self._fill_settings()
             self._fill_leds(r["led"])
+            self.pictures, self.pic_summary = r["pics"]
+            self._fill_pictures()
+            self._fill_show(r["show"][0])
 
         self.worker.submit(job, done)
 
@@ -576,6 +587,8 @@ class App(ctk.CTk):
         self._build_messages(self.pages["messages"])
         self._build_screens(self.pages["screens"])
         self._build_settings(self.pages["settings"])
+        self._build_show(self.pages["show"])
+        self._build_pictures(self.pages["pictures"])
         self._build_console(self.pages["console"])
         self.after(100, self._update_screen_preview)
 
@@ -593,6 +606,8 @@ class App(ctk.CTk):
             "messages": [show("messages", "messages")],
             "game": [show("pingpong", "ping-pong")],
             "settings": [(ICON["refresh"], "Reload everything", self.refresh_all)],
+            "show": [(ICON["link"], "Apply to the board", self._show_apply), show("show", "the show")],
+            "pictures": [(ICON["refresh"], "Reload list", self._load_pictures)],
             "console": [(ICON["delete"], "Clear", lambda: self.con_out.delete("1.0", "end"))],
         }.get(key, [])
 
@@ -628,16 +643,16 @@ class App(ctk.CTk):
     def _build_display(self, tab) -> None:
         f = self._section(tab, "Show on the board")
         titles = {"pingpong": "Ping-pong", "clock": "Clock", "countdown": "Countdown", "countup": "Count-up",
-                  "messages": "Messages"}
+                  "messages": "Messages", "show": "Show"}
         for i, mode in enumerate(MODES):
             ctk.CTkButton(f, text=titles[mode], width=150, height=44,
                           command=lambda m=mode: self.run(f"mode {m}", note=f"Showing {titles[m]}",
                                                           refresh=self.refresh_status)
-                          ).grid(row=1, column=i, padx=6, pady=(4, 12))
+                          ).grid(row=1 + i // 5, column=i % 5, padx=6, pady=(4, 12))
 
         ctk.CTkButton(f, text="Display test (30 s)", width=150, height=44, fg_color=C["button2"], hover_color=C["button2_hover"],
                       command=lambda: self.run("test", note="Display test running (any key stops it)")
-                      ).grid(row=2, column=0, padx=6, pady=(0, 12))
+                      ).grid(row=2, column=1, padx=6, pady=(4, 12))
 
         f = self._section(tab, "Brightness")
         self.bright = ctk.CTkSlider(f, from_=5, to=100, number_of_steps=19, width=520,
@@ -1269,6 +1284,287 @@ class App(ctk.CTk):
         self.scr_preview.configure(image=self._scr_img)
         note = "Lines 2 and 4 stay dark on this board (HUB75 E line not wired)." if self.rows == 32 else ""
         self.scr_note.configure(text=note)
+
+
+    # ------------------------------------------------------------ Show
+
+    def _part_values(self) -> list[str]:
+        scenes = [f"scene:{s}" for s in SCENES if s != "none"]
+        pics = [f"pic:{p['id']}" for p in self.pictures]
+        return ["normal", "off"] + scenes + pics
+
+    def _build_show(self, tab) -> None:
+        f = self._section(tab, "Steps (played in order, then again from the top)")
+        self.show_frame = f
+        heads = ["#", "Seconds", "Top half", "Bottom half", "Normal screen", "Fade", ""]
+        for c, h in enumerate(heads):
+            ctk.CTkLabel(f, text=h, text_color=C["muted"], font=theme.font(12)).grid(
+                row=1, column=c, padx=(12 if c == 0 else 6), pady=(0, 2), sticky="w")
+        self.show_rows: list[dict] = []
+        self.show_add_row = ctk.CTkFrame(f, fg_color="transparent")
+        self._icon_button(self.show_add_row, ICON["add"], "Add step", lambda: self._show_add_row(
+            {"secs": "20", "top": "scene:fireworks", "bottom": "normal", "screen": "countdown", "fade": True}),
+            "secondary", width=120).pack(side="left", padx=(12, 6), pady=(6, 10))
+        self._icon_button(self.show_add_row, ICON["link"], "Apply to the board", self._show_apply,
+                          width=170).pack(side="left", padx=6, pady=(6, 10))
+        self._icon_button(self.show_add_row, ICON["play"], "Start the show",
+                          lambda: self.run("show start", note="Show started", refresh=self.refresh_status),
+                          "ok", width=150).pack(side="left", padx=6, pady=(6, 10))
+        self.show_info = ctk.CTkLabel(f, text="", text_color=C["faint"], font=theme.font(11), justify="left")
+        self._show_layout()
+
+        f = self._section(tab, "While it plays")
+        for i, (glyph, text, cmd) in enumerate([(ICON["up"], "Previous step", "show prev"),
+                                                (ICON["pause"], "Pause", "show pause"),
+                                                (ICON["play"], "Continue", "show play"),
+                                                (ICON["down"], "Next step", "show next")]):
+            self._icon_button(f, glyph, text, lambda c=cmd: self.run(c), "secondary", width=130).grid(
+                row=1, column=i, padx=(12 if i == 0 else 6), pady=(4, 10))
+        ctk.CTkLabel(f, text="Keyboard in Show mode (F6): Left / Right previous / next step, Space pause.",
+                     text_color=C["faint"], font=theme.font(11)).grid(row=2, column=0, columnspan=6, padx=12,
+                                                                        pady=(0, 10), sticky="w")
+
+    def _show_layout(self) -> None:
+        n = len(self.show_rows)
+        self.show_add_row.grid(row=2 + n, column=0, columnspan=8, sticky="w")
+        text = ("A half shows: normal = the normal screen's lines (with its messages), a scene, a picture, "
+                "or off. The same scene or full-screen picture on both halves fills the whole screen.")
+        if not self.pictures:
+            text += "  Add pictures on the Pictures page."
+        self.show_info.configure(text=text)
+        self.show_info.grid(row=3 + n, column=0, columnspan=8, padx=12, pady=(0, 10), sticky="w")
+
+    def _show_add_row(self, step: dict) -> None:
+        if len(self.show_rows) >= 24:
+            return self.show_error(Exception("the show holds 24 steps"))
+        f, i = self.show_frame, len(self.show_rows)
+        r = {"widgets": []}
+        values = self._part_values()
+        r["num"] = ctk.CTkLabel(f, text=str(i + 1), width=24)
+        r["secs"] = ctk.CTkEntry(f, width=60)
+        r["secs"].insert(0, step["secs"])
+        r["top"] = ctk.CTkOptionMenu(f, values=values, width=170)
+        r["top"].set(step["top"])
+        r["bottom"] = ctk.CTkOptionMenu(f, values=values, width=170)
+        r["bottom"].set(step["bottom"])
+        r["screen"] = ctk.CTkOptionMenu(f, values=["countdown", "clock", "countup"], width=120)
+        r["screen"].set(step["screen"])
+        r["fade"] = ctk.BooleanVar(value=step["fade"])
+        r["fade_box"] = ctk.CTkCheckBox(f, text="", variable=r["fade"], width=30)
+        r["tools"] = ctk.CTkFrame(f, fg_color="transparent")
+        for glyph, tip, d in ((ICON["up"], "Move up", -1), (ICON["down"], "Move down", 1)):
+            b = ctk.CTkButton(r["tools"], text=glyph, width=30, font=theme.icon_font(13), fg_color=C["button2"],
+                              hover_color=C["button2_hover"], command=lambda row=r, dd=d: self._show_move(row, dd))
+            b.pack(side="left", padx=2)
+            Tooltip(b, tip)
+        b = ctk.CTkButton(r["tools"], text=ICON["close"], width=30, font=theme.icon_font(13), fg_color=C["button2"],
+                          hover_color=C["danger"], command=lambda row=r: self._show_remove(row))
+        b.pack(side="left", padx=2)
+        Tooltip(b, "Remove the step")
+        self.show_rows.append(r)
+        self._show_regrid()
+
+    def _show_regrid(self) -> None:
+        for i, r in enumerate(self.show_rows):
+            r["num"].configure(text=str(i + 1))
+            row = 2 + i
+            r["num"].grid(row=row, column=0, padx=(12, 6), pady=3, sticky="w")
+            r["secs"].grid(row=row, column=1, padx=6, pady=3, sticky="w")
+            r["top"].grid(row=row, column=2, padx=6, pady=3, sticky="w")
+            r["bottom"].grid(row=row, column=3, padx=6, pady=3, sticky="w")
+            r["screen"].grid(row=row, column=4, padx=6, pady=3, sticky="w")
+            r["fade_box"].grid(row=row, column=5, padx=6, pady=3, sticky="w")
+            r["tools"].grid(row=row, column=6, padx=6, pady=3, sticky="w")
+        self._show_layout()
+
+    def _show_remove(self, r: dict) -> None:
+        for k in ("num", "secs", "top", "bottom", "screen", "fade_box", "tools"):
+            r[k].destroy()
+        self.show_rows.remove(r)
+        self._show_regrid()
+
+    def _show_move(self, r: dict, d: int) -> None:
+        i = self.show_rows.index(r)
+        j = i + d
+        if 0 <= j < len(self.show_rows):
+            self.show_rows[i], self.show_rows[j] = self.show_rows[j], self.show_rows[i]
+            self._show_regrid()
+
+    def _fill_show(self, steps: list[str]) -> None:
+        for r in list(self.show_rows):
+            self._show_remove(r)
+        for line in steps:                      # "20s scene:fireworks normal countdown fade"
+            p = line.split()
+            if len(p) >= 5:
+                self._show_add_row({"secs": p[0].rstrip("s"), "top": p[1], "bottom": p[2], "screen": p[3],
+                                    "fade": p[4] == "fade"})
+        self._show_layout()
+
+    def _show_apply(self) -> None:
+        cmds = ["show clear"]
+        for i, r in enumerate(self.show_rows):
+            secs = r["secs"].get().strip()
+            if not secs.isdigit() or not 1 <= int(secs) <= 3600:
+                return self.show_error(Exception(f"step {i + 1}: seconds 1..3600"))
+            cmds.append(f"show add {secs} {r['top'].get()} {r['bottom'].get()} {r['screen'].get()} "
+                        f"{'fade' if r['fade'].get() else 'cut'}")
+        self.run(cmds, note=f"Show saved: {len(self.show_rows)} steps",
+                 refresh=lambda: self.worker.submit(self.sb.show, lambda r: self._fill_show(r[0])))
+
+    # ------------------------------------------------------------ Pictures
+
+    def _build_pictures(self, tab) -> None:
+        f = self._section(tab, "On the board")
+        self.pic_list = ctk.CTkFrame(f, fg_color="transparent")
+        self.pic_list.grid(row=1, column=0, columnspan=6, sticky="ew", padx=6)
+        self.pic_free = ctk.CTkLabel(f, text="", text_color=C["muted"], font=theme.font(12))
+        self.pic_free.grid(row=2, column=0, columnspan=6, padx=12, pady=(4, 10), sticky="w")
+
+        f = self._section(tab, "Add a picture")
+        g = ctk.CTkFrame(f, fg_color="transparent")  # the controls; the wide preview goes below
+        g.grid(row=1, column=0, sticky="w")
+        self._icon_button(g, ICON["folder"], "Open image...", self._pic_open, "secondary", width=150).grid(
+            row=1, column=0, padx=12, pady=6, sticky="w")
+        self.pic_file = ctk.CTkLabel(g, text="no image chosen", text_color=C["muted"])
+        self.pic_file.grid(row=1, column=1, columnspan=4, padx=6, sticky="w")
+        ctk.CTkLabel(g, text="Size").grid(row=2, column=0, padx=12, pady=4, sticky="w")
+        self.pic_size = ctk.CTkSegmentedButton(g, values=["Full screen 128x64", "Half 128x32"], width=300,
+                                               command=lambda _v: self._pic_convert())
+        self.pic_size.set("Full screen 128x64")
+        self.pic_size.grid(row=2, column=1, columnspan=2, padx=6, pady=4, sticky="w")
+        ctk.CTkLabel(g, text="Framing").grid(row=3, column=0, padx=12, pady=4, sticky="w")
+        self.pic_fit = ctk.CTkSegmentedButton(g, values=["Fill (crop)", "Fit (bars)"], width=300,
+                                              command=lambda _v: self._pic_convert())
+        self.pic_fit.set("Fill (crop)")
+        self.pic_fit.grid(row=3, column=1, columnspan=2, padx=6, pady=4, sticky="w")
+        ctk.CTkLabel(g, text="Colours").grid(row=4, column=0, padx=12, pady=4, sticky="w")
+        self.pic_colours = ctk.CTkSlider(g, from_=8, to=256, number_of_steps=31, width=260,
+                                         command=lambda v: self.pic_colours_lbl.configure(text=str(int(v))))
+        self.pic_colours.set(256)
+        self.pic_colours.bind("<ButtonRelease-1>", lambda _e: self._pic_convert())
+        self.pic_colours.grid(row=4, column=1, columnspan=2, padx=6, pady=4, sticky="w")
+        self.pic_colours_lbl = ctk.CTkLabel(g, text="256", width=40)
+        self.pic_colours_lbl.grid(row=4, column=3, sticky="w")
+        ctk.CTkLabel(g, text="Saturation").grid(row=5, column=0, padx=12, pady=4, sticky="w")
+        self.pic_sat = ctk.CTkSlider(g, from_=0.5, to=2.0, number_of_steps=15, width=260)
+        self.pic_sat.set(1.2)
+        self.pic_sat.bind("<ButtonRelease-1>", lambda _e: self._pic_convert())
+        self.pic_sat.grid(row=5, column=1, columnspan=2, padx=6, pady=4, sticky="w")
+        ctk.CTkLabel(g, text="Name").grid(row=6, column=0, padx=12, pady=4, sticky="w")
+        self.pic_name = ctk.CTkEntry(g, width=260, placeholder_text="up to 19 characters")
+        self.pic_name.grid(row=6, column=1, columnspan=2, padx=6, pady=4, sticky="w")
+        self.pic_upload_btn = self._icon_button(g, ICON["upload"], "Upload to the board", self._pic_upload, width=200)
+        self.pic_upload_btn.grid(row=7, column=0, columnspan=2, padx=12, pady=(8, 4), sticky="w")
+        self.pic_progress = ctk.CTkProgressBar(g, width=300)
+        self.pic_progress.set(0)
+        self.pic_progress.grid(row=7, column=2, columnspan=3, padx=6, pady=(8, 4), sticky="w")
+        self.pic_info = ctk.CTkLabel(g, text="", text_color=C["faint"], font=theme.font(11), justify="left")
+        self.pic_info.grid(row=8, column=0, columnspan=6, padx=12, pady=(0, 6), sticky="w")
+        ctk.CTkLabel(f, text="PREVIEW (AS ON THE BOARD)", font=theme.font(11, "bold"), text_color=C["muted"]).grid(
+            row=2, column=0, padx=12, pady=(6, 2), sticky="w")
+        self.pic_preview = ctk.CTkLabel(f, text="")
+        self.pic_preview.grid(row=3, column=0, padx=12, pady=(0, 12), sticky="w")
+        self._pic_render(None)
+
+    def _fill_pictures(self) -> None:
+        for w in self.pic_list.winfo_children():
+            w.destroy()
+        for i, p in enumerate(self.pictures):
+            row = ctk.CTkFrame(self.pic_list, fg_color=C["card2"])
+            row.pack(fill="x", pady=2, padx=6)
+            ctk.CTkLabel(row, text=f"{p['id']:>2}", width=30).pack(side="left", padx=(8, 2))
+            ctk.CTkLabel(row, text=ICON["pictures"], font=theme.icon_font(13), text_color=C["accent"]).pack(side="left")
+            kind = "full screen" if p["size"].endswith("x64") else "half"
+            ctk.CTkLabel(row, text=f"{p['name']}   ({p['size']}, {kind}, {p['colours']} colours)",
+                         anchor="w").pack(side="left", fill="x", expand=True, padx=8)
+            ctk.CTkButton(row, text="Delete", width=60, fg_color=C["danger"], hover_color=C["danger_hover"],
+                          command=lambda pid=p["id"]: self.run(f"pic del {pid}", note=f"Picture {pid} deleted",
+                                                               refresh=self._load_pictures)).pack(side="right", padx=4, pady=3)
+            ctk.CTkButton(row, text="Show", width=60, fg_color=C["button2"], hover_color=C["button2_hover"],
+                          command=lambda pid=p["id"]: self.run(f"pic show {pid} 10", note=f"Picture {pid} on the board for 10 s")
+                          ).pack(side="right", padx=4, pady=3)
+        s = self.pic_summary
+        self.pic_free.configure(text=f"{s.get('pictures', '0')} pictures, {s.get('free', '?')} of "
+                                     f"{s.get('slots', '?')} slots free  (a full-screen picture uses 2 slots, "
+                                     f"a half-screen picture 1)")
+        for r in self.show_rows:                # new picture ids in the show's lists
+            for k in ("top", "bottom"):
+                r[k].configure(values=self._part_values())
+        self._show_layout()
+
+    def _load_pictures(self) -> None:
+        def done(r):
+            self.pictures, self.pic_summary = r
+            self._fill_pictures()
+        self.worker.submit(self.sb.pictures, done)
+
+    def _pic_open(self) -> None:
+        from tkinter import filedialog
+        from PIL import Image
+        path = filedialog.askopenfilename(title="Choose a picture", filetypes=[
+            ("Images", "*.png *.jpg *.jpeg *.bmp *.gif *.webp *.tif *.tiff"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            self.pic_src = Image.open(path)
+            self.pic_src.load()
+        except Exception as e:  # noqa: BLE001 - shown to the user
+            return self.show_error(e)
+        import os
+        name = os.path.splitext(os.path.basename(path))[0][:19]
+        self.pic_file.configure(text=os.path.basename(path))
+        self.pic_name.delete(0, "end")
+        self.pic_name.insert(0, name)
+        self._pic_convert()
+
+    def _pic_convert(self) -> None:
+        if self.pic_src is None:
+            return
+        size = "full" if self.pic_size.get().startswith("Full") else "half"
+        fit = "fit" if self.pic_fit.get().startswith("Fit") else "fill"
+        self.pic_conv = convert(self.pic_src, size, fit, int(self.pic_colours.get()), self.pic_sat.get(),
+                                name=self.pic_name.get())
+        n = len(self.pic_conv.data())
+        secs = n / 150                           # ~150 bytes/s over Bluetooth, much faster over USB
+        self.pic_info.configure(text=f"{self.pic_conv.w} x {self.pic_conv.h}, {len(self.pic_conv.palette)} colours, "
+                                     f"{n} bytes: about {secs:.0f} s over Bluetooth")
+        self._pic_render(self.pic_conv)
+
+    def _pic_render(self, pic) -> None:
+        m = Matrix(64)
+        if pic is not None:
+            y0 = 0 if pic.h == 64 else 0
+            for y in range(pic.h):
+                for x in range(pic.w):
+                    m.set(x, y0 + y, pic.palette[pic.pixels[y * pic.w + x]])
+        img = m.image(PREVIEW_SCALE, False)
+        self._pic_img = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+        self.pic_preview.configure(image=self._pic_img)
+
+    def _pic_upload(self) -> None:
+        if self.sb is None:
+            return self.show_error(Exception("not connected"))
+        if self.pic_conv is None:
+            return self.show_error(Exception("open an image first"))
+        self.pic_conv.name = (self.pic_name.get().strip() or "picture")[:19]
+        pic = self.pic_conv
+        self.pic_upload_btn.configure(state="disabled")
+        self.pic_progress.set(0)
+
+        def progress(done, total):
+            self.after(0, lambda: (self.pic_progress.set(done / total),
+                                   self.note(f"Uploading {pic.name}: {done * 100 // total} %")))
+
+        def ok(pid):
+            self.pic_upload_btn.configure(state="normal")
+            self.note(f"Picture {pid} stored: {pic.name}. Use it in the Show as pic:{pid}")
+            self._load_pictures()
+
+        def fail(e):
+            self.pic_upload_btn.configure(state="normal")
+            self.show_error(e)
+
+        self.worker.submit(lambda: self.sb.upload_picture(pic, progress), ok, fail)
 
     # ------------------------------------------------------------ Settings
 

@@ -1,5 +1,6 @@
 /*
- * scenes.c - full-screen animations. See scenes.h.
+ * scenes.c - animations, full screen or in a window (top / bottom half).
+ * See scenes.h. Two windows can play at the same time (Show mode).
  *
  * Drawn straight into the matrix image (matrix.h), then the overlay text
  * (white with a dark outline, so the animation shows around the letters).
@@ -19,33 +20,20 @@
 
 #define FRAME_MS      33u
 #define FP            256
-#define PARTICLES     160
+#define PART_PER      128               /* particles per scene window */
 #define ROCKETS       4
-
-#if HEIGHT == 64
-#define REGIONS       1
-#define REGION_H      64
-#define ROCKET_V_MIN  (FP * 6 / 5)      /* rises ~30..50 px */
-#define ROCKET_V_MAX  (FP * 8 / 5)
-#define SPARK_V_MIN   (FP / 5)
-#define SPARK_V_MAX   (FP * 4 / 5)
-#define SPARK_G       (FP / 64)
-#define SPARK_LIFE    36
-#define BURST_SPARKS  40
-#define FIRE_COOL     6                 /* max cooling per row: flames ~2/3 of the height */
-#else
-#define REGIONS       2
-#define REGION_H      16
-#define ROCKET_V_MIN  (FP * 3 / 5)      /* rises ~7..12 px: bursts inside the band */
-#define ROCKET_V_MAX  (FP * 4 / 5)
-#define SPARK_V_MIN   (FP / 8)
-#define SPARK_V_MAX   (FP * 2 / 5)
-#define SPARK_G       (FP / 96)
-#define SPARK_LIFE    20
-#define BURST_SPARKS  24
-#define FIRE_COOL     24
-#endif
+#define SCENE_SLOTS   2                 /* two windows can play at once (top / bottom half) */
 #define ROCKET_G      (FP / 40)
+
+/* motion tuned to the region height (64, 32 or 16 rows) */
+typedef struct {
+  int32_t rocket_v_min, rocket_v_max, spark_v_min, spark_v_max, spark_g;
+  uint8_t spark_life, burst_sparks, fire_cool;
+} Motion;
+
+static const Motion motion_tall  = { FP * 6 / 5, FP * 8 / 5, FP / 5, FP * 4 / 5, FP / 64, 36, 40, 6 };   /* 64 rows */
+static const Motion motion_half  = { FP * 4 / 5, FP * 6 / 5, FP / 6, FP * 3 / 5, FP / 72, 28, 32, 12 }; /* 32 rows */
+static const Motion motion_short = { FP * 3 / 5, FP * 4 / 5, FP / 8, FP * 2 / 5, FP / 96, 20, 24, 24 }; /* 16 rows */
 
 typedef struct {
   int32_t x, y, vx, vy;          /* 8.8, y relative to the region top */
@@ -62,16 +50,26 @@ typedef struct {
   uint8_t region;
 } Rocket;
 
-static SceneId scene;
-static uint32_t ms;
-static uint32_t frame;
+/* One playing scene: its window on the image and its own state */
+typedef struct {
+  uint8_t active;
+  SceneId scene;
+  int32_t y0, h;                 /* window: image rows y0 .. y0+h-1 */
+  int32_t regions, rh;           /* lit regions inside it (2 x 16 rows on a 32-row panel) */
+  const Motion *m;
+  uint32_t ms, frame;
+  Particle part[PART_PER];
+  Rocket rocket[ROCKETS];
+  uint8_t (*heat)[WIDTH];        /* fire: rh + 2 rows */
+  char text[TEXT_OVERLAY_MAX + 1];
+  int32_t text_x;
+} Scn;
+
+static Scn slots[SCENE_SLOTS];
+static Scn *sc = &slots[0];                  /* the context being drawn */
+static uint8_t heat_mem[2 * (HEIGHT / 2 + 2)][WIDTH];   /* fire rows of both windows */
 static uint32_t rng = 0x12345678u;
-static Particle part[PARTICLES];
-static Rocket rocket[ROCKETS];
-static uint8_t heat[REGION_H + 2][WIDTH];   /* fire */
 static int8_t sine[256];                    /* -127..127 */
-static char text[TEXT_OVERLAY_MAX + 1];
-static int32_t text_x;
 
 /* ------------------------------------------------------------ helpers */
 
@@ -103,8 +101,8 @@ static void P_SineInit(void)
 /* pixel in a region; anything outside the region is not drawn */
 static void P_Pixel(int region, int32_t x, int32_t y, uint8_t r, uint8_t g, uint8_t b)
 {
-  if (x < 0 || x >= WIDTH || y < 0 || y >= REGION_H) return;
-  y += region * REGION_H;
+  if (x < 0 || x >= WIDTH || y < 0 || y >= sc->rh) return;
+  y += sc->y0 + region * sc->rh;
   image[y][x].R = r;
   image[y][x].G = g;
   image[y][x].B = b;
@@ -112,13 +110,13 @@ static void P_Pixel(int region, int32_t x, int32_t y, uint8_t r, uint8_t g, uint
 
 static void P_Clear(void)
 {
-  memset(image, 0, sizeof image);
+  memset(&image[sc->y0][0], 0, (size_t)sc->h * sizeof image[0]);
 }
 
 /* every pixel times keep/256 (trails) */
 static void P_Fade(uint32_t keep)
 {
-  for (int y = 0; y < HEIGHT; y++)
+  for (int y = sc->y0; y < sc->y0 + sc->h; y++)
   {
     for (int x = 0; x < WIDTH; x++)
     {
@@ -167,19 +165,19 @@ static void P_Burst(const Rocket *k)
   P_RandomColor(&r, &g, &b);
   P_RandomColor(&r2, &g2, &b2);
   uint32_t style = P_Rand() % 3u;              /* 0 ball, 1 ring, 2 two colours */
-  int32_t ring_speed = P_Range(SPARK_V_MIN * 2, SPARK_V_MAX);
+  int32_t ring_speed = P_Range(sc->m->spark_v_min * 2, sc->m->spark_v_max);
   int n = 0;
-  for (int p = 0; p < PARTICLES && n < BURST_SPARKS; p++)
+  for (int p = 0; p < PART_PER && n < sc->m->burst_sparks; p++)
   {
-    if (part[p].life != 0u) continue;
+    if (sc->part[p].life != 0u) continue;
     uint32_t a = P_Rand();
-    int32_t speed = (style == 1u) ? ring_speed : P_Range(SPARK_V_MIN, SPARK_V_MAX);
+    int32_t speed = (style == 1u) ? ring_speed : P_Range(sc->m->spark_v_min, sc->m->spark_v_max);
     int32_t dx = (int32_t)(a & 0xFF) - 128, dy = (int32_t)((a >> 8) & 0xFF) - 128;
     int32_t len = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy) + 1;
     int second = (style == 2u) && (n & 1);
-    part[p] = (Particle){ k->x, k->y, dx * speed / len, dy * speed / len,
+    sc->part[p] = (Particle){ k->x, k->y, dx * speed / len, dy * speed / len,
                           second ? r2 : r, second ? g2 : g, second ? b2 : b,
-                          (uint8_t)P_Range(SPARK_LIFE / 2, SPARK_LIFE), k->region,
+                          (uint8_t)P_Range(sc->m->spark_life / 2, sc->m->spark_life), k->region,
                           (uint8_t)((P_Rand() & 3u) == 0u) };     /* 1 in 4 crackles */
     n++;
   }
@@ -190,15 +188,15 @@ static void P_Fireworks(void)
   P_Fade(170);
   for (int i = 0; i < ROCKETS; i++)
   {
-    Rocket *k = &rocket[i];
+    Rocket *k = &sc->rocket[i];
     if (!k->active)
     {
       if (k->wait > 0u) { k->wait--; continue; }
       k->active = 1;
-      k->region = (uint8_t)(P_Rand() % REGIONS);
+      k->region = (uint8_t)(P_Rand() % sc->regions);
       k->x = P_Range(12, WIDTH - 13) * FP;
-      k->y = (REGION_H - 1) * FP;
-      k->vy = -P_Range(ROCKET_V_MIN, ROCKET_V_MAX);
+      k->y = (sc->rh - 1) * FP;
+      k->vy = -P_Range(sc->m->rocket_v_min, sc->m->rocket_v_max);
       continue;
     }
     k->y += k->vy;
@@ -212,14 +210,14 @@ static void P_Fireworks(void)
       k->wait = (uint8_t)P_Range(4, 26);
     }
   }
-  for (int p = 0; p < PARTICLES; p++)
+  for (int p = 0; p < PART_PER; p++)
   {
-    Particle *q = &part[p];
+    Particle *q = &sc->part[p];
     if (q->life == 0u) continue;
     q->x += q->vx;
     q->y += q->vy;
     q->vx -= q->vx / 32;                               /* air drag */
-    q->vy += SPARK_G;
+    q->vy += sc->m->spark_g;
     q->life--;
     uint32_t fade = q->life > 10u ? 256u : q->life * 25u;
     if (q->kind && q->life < 14u && (P_Rand() & 1u)) fade = 255u;      /* crackle: white flashes */
@@ -235,15 +233,15 @@ static void P_Fireworks(void)
 static void P_Stars(void)
 {
   P_Clear();
-  int count = REGION_H * REGIONS * 3 / 2;      /* 96 on 64 rows */
-  for (int p = 0; p < count && p < PARTICLES; p++)
+  int count = sc->rh * sc->regions * 3 / 2;      /* 96 on 64 rows */
+  for (int p = 0; p < count && p < PART_PER; p++)
   {
-    Particle *s = &part[p];
+    Particle *s = &sc->part[p];
     if (s->life == 0u)
     {
-      s->region = (uint8_t)(P_Rand() % REGIONS);
+      s->region = (uint8_t)(P_Rand() % sc->regions);
       s->x = P_Range(0, WIDTH - 1);
-      s->y = P_Range(0, REGION_H - 1);
+      s->y = P_Range(0, sc->rh - 1);
       s->vx = P_Range(2, 6);                  /* twinkle speed */
       s->life = (uint8_t)P_Range(1, 255);
       int warm = (P_Rand() & 3u) == 0u;       /* one in four is a warm star */
@@ -258,11 +256,11 @@ static void P_Stars(void)
     if (phase > 250u) s->life = 0;            /* fully dark: move somewhere else */
   }
   /* now and then a shooting star */
-  Particle *m = &part[PARTICLES - 1];
+  Particle *m = &sc->part[PART_PER - 1];
   if (m->life == 0u && (P_Rand() % 90u) == 0u)
   {
-    *m = (Particle){ P_Range(0, WIDTH / 2) * FP, P_Range(0, REGION_H / 3) * FP, FP * 2, FP / 2,
-                     255, 255, 255, 20, (uint8_t)(P_Rand() % REGIONS), 0 };
+    *m = (Particle){ P_Range(0, WIDTH / 2) * FP, P_Range(0, sc->rh / 3) * FP, FP * 2, FP / 2,
+                     255, 255, 255, 20, (uint8_t)(P_Rand() % sc->regions), 0 };
   }
   if (m->life != 0u)
   {
@@ -281,14 +279,14 @@ static void P_Falling(int confetti)
 {
   P_Clear();
   int count = confetti ? 110 : 90;
-  for (int p = 0; p < count && p < PARTICLES; p++)
+  for (int p = 0; p < count && p < PART_PER; p++)
   {
-    Particle *f = &part[p];
+    Particle *f = &sc->part[p];
     if (f->life == 0u)
     {
-      f->region = (uint8_t)(p % REGIONS);    /* spread evenly over the bands */
+      f->region = (uint8_t)(p % sc->regions);    /* spread evenly over the bands */
       f->x = P_Range(0, WIDTH - 1) * FP;
-      f->y = (frame < 2u) ? P_Range(0, REGION_H - 1) * FP : -P_Range(1, 10) * FP;
+      f->y = (sc->frame < 2u) ? P_Range(0, sc->rh - 1) * FP : -P_Range(1, 10) * FP;
       f->vy = confetti ? P_Range(FP / 5, FP / 2) : P_Range(FP / 10, FP / 4);
       f->vx = P_Range(-FP / 10, FP / 10);
       f->kind = (uint8_t)(P_Rand() & 1u);     /* snow: big / small flake, confetti: flip */
@@ -299,13 +297,13 @@ static void P_Falling(int confetti)
     }
     f->y += f->vy;
     f->x += f->vx;
-    if ((frame + (uint32_t)p) % 16u == 0u) f->vx = P_Range(-FP / 8, FP / 8);   /* drift */
-    if (f->y >= REGION_H * FP) f->life = 0;   /* bottom of its band: start again at its top */
+    if ((sc->frame + (uint32_t)p) % 16u == 0u) f->vx = P_Range(-FP / 8, FP / 8);   /* drift */
+    if (f->y >= sc->rh * FP) f->life = 0;   /* bottom of its band: start again at its top */
     int32_t x = f->x / FP, y = f->y / FP;
     P_Pixel(f->region, x, y, f->r, f->g, f->b);
     if (confetti)
     {
-      if (((frame / 4u) + (uint32_t)p) & 1u) P_Pixel(f->region, x + 1, y, f->r / 2, f->g / 2, f->b / 2);   /* flipping */
+      if (((sc->frame / 4u) + (uint32_t)p) & 1u) P_Pixel(f->region, x + 1, y, f->r / 2, f->g / 2, f->b / 2);   /* flipping */
       else                                    P_Pixel(f->region, x, y + 1, f->r / 2, f->g / 2, f->b / 2);
     }
     else if (f->kind)                          /* big flake: a small cross */
@@ -323,14 +321,14 @@ static void P_Falling(int confetti)
 
 static void P_Rainbow(void)
 {
-  for (int region = 0; region < REGIONS; region++)
+  for (int region = 0; region < sc->regions; region++)
   {
-    for (int y = 0; y < REGION_H; y++)
+    for (int y = 0; y < sc->rh; y++)
     {
       for (int x = 0; x < WIDTH; x++)
       {
         uint8_t r, g, b;
-        P_Hue((uint8_t)(x * 2 + y * 3 + frame * 4u), &r, &g, &b);
+        P_Hue((uint8_t)(x * 2 + y * 3 + sc->frame * 4u), &r, &g, &b);
         P_Pixel(region, x, y, (uint8_t)(r >> 1), (uint8_t)(g >> 1), (uint8_t)(b >> 1));   /* half: text stays readable */
       }
     }
@@ -339,17 +337,17 @@ static void P_Rainbow(void)
 
 static void P_Plasma(void)
 {
-  uint32_t t = frame * 3u;
-  for (int region = 0; region < REGIONS; region++)
+  uint32_t t = sc->frame * 3u;
+  for (int region = 0; region < sc->regions; region++)
   {
-    for (int y = 0; y < REGION_H; y++)
+    for (int y = 0; y < sc->rh; y++)
     {
       int sy = sine[(uint8_t)(y * 6 + t)];
       for (int x = 0; x < WIDTH; x++)
       {
         int v = sine[(uint8_t)(x * 4 + t)] + sy
               + sine[(uint8_t)((x + y) * 3 - t * 2)]
-              + sine[(uint8_t)(((x - 64) * (x - 64) + (y - 32) * (y - 32)) / 16 + t)];
+              + sine[(uint8_t)(((x - 64) * (x - 64) + (y - sc->rh / 2) * (y - sc->rh / 2)) / 16 + t)];
         uint8_t r, g, b;
         P_Hue((uint8_t)(v / 2 + (int)t), &r, &g, &b);
         P_Pixel(region, x, y, (uint8_t)(r * 3 / 5), (uint8_t)(g * 3 / 5), (uint8_t)(b * 3 / 5));
@@ -365,26 +363,26 @@ static void P_Fire(void)
   {
     uint8_t h = (uint8_t)P_Range(150, 255);
     if ((P_Rand() % 9u) == 0u) h = 40;                  /* dark gaps: separate flames */
-    heat[REGION_H + 1][x] = h;
-    heat[REGION_H][x] = (uint8_t)((heat[REGION_H][x] + h) / 2);
+    sc->heat[sc->rh + 1][x] = h;
+    sc->heat[sc->rh][x] = (uint8_t)((sc->heat[sc->rh][x] + h) / 2);
   }
-  for (int y = 0; y < REGION_H; y++)
+  for (int y = 0; y < sc->rh; y++)
   {
     for (int x = 0; x < WIDTH; x++)
     {
       int xl = x > 0 ? x - 1 : x, xr = x < WIDTH - 1 ? x + 1 : x;
-      int v = (heat[y + 1][xl] + heat[y + 1][x] + heat[y + 1][xr] + heat[y + 2][x]) / 4;
-      v -= P_Range(0, FIRE_COOL);
-      heat[y][x] = (uint8_t)(v < 0 ? 0 : v);
+      int v = (sc->heat[y + 1][xl] + sc->heat[y + 1][x] + sc->heat[y + 1][xr] + sc->heat[y + 2][x]) / 4;
+      v -= P_Range(0, sc->m->fire_cool);
+      sc->heat[y][x] = (uint8_t)(v < 0 ? 0 : v);
     }
   }
-  for (int region = 0; region < REGIONS; region++)
+  for (int region = 0; region < sc->regions; region++)
   {
-    for (int y = 0; y < REGION_H; y++)
+    for (int y = 0; y < sc->rh; y++)
     {
       for (int x = 0; x < WIDTH; x++)
       {
-        uint32_t h = heat[y][x];
+        uint32_t h = sc->heat[y][x];
         uint32_t r = h * 3u > 255u ? 255u : h * 3u;
         uint32_t g = h > 85u ? ((h - 85u) * 2u > 255u ? 255u : (h - 85u) * 2u) : 0u;
         uint32_t b = h > 200u ? (h - 200u) * 3u : 0u;
@@ -401,14 +399,14 @@ static void P_CodeRain(void)
 {
   P_Fade(215);
   int count = WIDTH / 2;
-  for (int p = 0; p < count && p < PARTICLES; p++)
+  for (int p = 0; p < count && p < PART_PER; p++)
   {
-    Particle *d = &part[p];
+    Particle *d = &sc->part[p];
     if (d->life == 0u)
     {
-      d->region = (uint8_t)(P_Rand() % REGIONS);
+      d->region = (uint8_t)(P_Rand() % sc->regions);
       d->x = P_Range(0, WIDTH - 1);
-      d->y = -P_Range(0, REGION_H * 2) * FP;
+      d->y = -P_Range(0, sc->rh * 2) * FP;
       d->vy = P_Range(FP / 4, FP);
       d->life = 1;
     }
@@ -417,10 +415,10 @@ static void P_CodeRain(void)
     int32_t y = d->y / FP;
     for (int32_t t = old; t < y; t++) P_Pixel(d->region, d->x, t, 0, 190, 40);  /* trail: green */
     P_Pixel(d->region, d->x, y, 180, 255, 180);                               /* head: bright */
-    if (y > REGION_H + 4) d->life = 0;
+    if (y > sc->rh + 4) d->life = 0;
   }
   if ((P_Rand() & 3u) == 0u)                                      /* glitter */
-    P_Pixel((int)(P_Rand() % REGIONS), P_Range(0, WIDTH - 1), P_Range(0, REGION_H - 1), 0, 120, 30);
+    P_Pixel((int)(P_Rand() % sc->regions), P_Range(0, WIDTH - 1), P_Range(0, sc->rh - 1), 0, 120, 30);
 }
 
 /* flying through stars: points rush out from the centre */
@@ -428,18 +426,18 @@ static void P_Warp(void)
 {
   P_Fade(110);
   int count = 90;
-  for (int p = 0; p < count && p < PARTICLES; p++)
+  for (int p = 0; p < count && p < PART_PER; p++)
   {
-    Particle *s = &part[p];
+    Particle *s = &sc->part[p];
     if (s->life == 0u)
     {
       uint32_t a = P_Rand();
       int32_t dx = (int32_t)(a & 0xFF) - 128, dy = (int32_t)((a >> 8) & 0xFF) - 128;
       int32_t len = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy) + 1;
       int32_t speed = P_Range(FP / 8, FP / 3);
-      s->region = (uint8_t)(P_Rand() % REGIONS);
+      s->region = (uint8_t)(P_Rand() % sc->regions);
       s->x = (WIDTH / 2) * FP + dx * 2 * FP / len;
-      s->y = (REGION_H / 2) * FP + dy * 2 * FP / len;
+      s->y = (sc->rh / 2) * FP + dy * 2 * FP / len;
       s->vx = dx * speed / len * 2;                  /* panel is twice as wide */
       s->vy = dy * speed / len;
       s->life = 1;
@@ -450,8 +448,8 @@ static void P_Warp(void)
     s->vx += s->vx / 12;                             /* accelerate outwards */
     s->vy += s->vy / 12;
     int32_t x = s->x / FP, y = s->y / FP;
-    if (x < 0 || x >= WIDTH || y < 0 || y >= REGION_H) { s->life = 0; continue; }
-    int32_t ax = x - WIDTH / 2, ay = (y - REGION_H / 2) * 2;
+    if (x < 0 || x >= WIDTH || y < 0 || y >= sc->rh) { s->life = 0; continue; }
+    int32_t ax = x - WIDTH / 2, ay = (y - sc->rh / 2) * 2;
     int32_t dist = (ax < 0 ? -ax : ax) + (ay < 0 ? -ay : ay);
     uint32_t v = (uint32_t)(dist * 5 > 255 ? 255 : dist * 5 + 20);
     P_Pixel(s->region, x, y, s->kind ? (uint8_t)(v / 2) : (uint8_t)v, s->kind ? (uint8_t)(v * 3 / 4) : (uint8_t)v, (uint8_t)v);
@@ -466,14 +464,14 @@ static void P_Floating(int balloons)
 {
   P_Clear();
   int count = balloons ? 14 : 16;
-  for (int p = 0; p < count && p < PARTICLES; p++)
+  for (int p = 0; p < count && p < PART_PER; p++)
   {
-    Particle *f = &part[p];
+    Particle *f = &sc->part[p];
     if (f->life == 0u)
     {
-      f->region = (uint8_t)(p % REGIONS);
+      f->region = (uint8_t)(p % sc->regions);
       f->x = P_Range(2, WIDTH - 9) * FP;
-      f->y = ((frame < 2u) ? P_Range(0, REGION_H + 10) : REGION_H + P_Range(2, 24)) * FP;
+      f->y = ((sc->frame < 2u) ? P_Range(0, sc->rh + 10) : sc->rh + P_Range(2, 24)) * FP;
       f->vy = -P_Range(FP / 8, FP / 3);
       f->kind = (uint8_t)P_Rand();                   /* sway phase */
       if (balloons) P_RandomColor(&f->r, &f->g, &f->b);
@@ -486,14 +484,14 @@ static void P_Floating(int balloons)
       f->life = 1;
     }
     f->y += f->vy;
-    int32_t sway = sine[(uint8_t)(frame * 4u + f->kind)] / 50;   /* -2..2 px */
+    int32_t sway = sine[(uint8_t)(sc->frame * 4u + f->kind)] / 50;   /* -2..2 px */
     int32_t x = f->x / FP + sway, y = f->y / FP;
     if (balloons)
     {
       P_Sprite(f->region, x, y, balloon_bmp, 6, 5, f->r, f->g, f->b);
       P_Pixel(f->region, x + 1, y + 1, 255, 255, 255);              /* shine */
       for (int s = 0; s < 6; s++)                                   /* string */
-        P_Pixel(f->region, x + 2 + ((s + (int)(frame / 6u)) % 3 == 0 ? 1 : 0), y + 6 + s, 90, 90, 90);
+        P_Pixel(f->region, x + 2 + ((s + (int)(sc->frame / 6u)) % 3 == 0 ? 1 : 0), y + 6 + s, 90, 90, 90);
     }
     else
     {
@@ -542,48 +540,76 @@ static void P_OutlinedText(const char *s, int32_t x, int32_t y)
 
 static void P_Overlay(void)
 {
-  size_t n = strlen(text);
+  size_t n = strlen(sc->text);
   if (n == 0u) return;
-  int32_t y = LAYOUT_MSG_SINGLE_Y;
+  int32_t y = (sc->h == HEIGHT) ? LAYOUT_MSG_SINGLE_Y : sc->y0 + (sc->h - 8) / 2;
   int32_t len_px = (int32_t)n * 8;
   if (len_px <= WIDTH)
   {
-    P_OutlinedText(text, LAYOUT_CENTER_X(n, 8), y);
+    P_OutlinedText(sc->text, LAYOUT_CENTER_X(n, 8), y);
   }
   else
   {
-    P_OutlinedText(text, text_x, y);
-    if (--text_x < -len_px) text_x = WIDTH;
+    P_OutlinedText(sc->text, sc->text_x, y);
+    if (--sc->text_x < -len_px) sc->text_x = WIDTH;
   }
 }
 
 /* ------------------------------------------------------------ public */
 
-void Scene_Start(SceneId id, const char *overlay)
+void Scene_StartIn(int slot, SceneId id, int32_t y0, int32_t h, const char *overlay)
 {
+  if (slot < 0 || slot >= SCENE_SLOTS) return;
   uint32_t seed = 0;
   HAL_RNG_GenerateRandomNumber(&hrng, &seed);
-  if (seed != 0u) rng = seed;
+  if (seed != 0u) rng ^= seed;
   if (sine[64] == 0) P_SineInit();
-  scene = id;
-  ms = FRAME_MS;                       /* first frame right away */
-  frame = 0;
-  memset(part, 0, sizeof part);
-  memset(rocket, 0, sizeof rocket);
-  memset(heat, 0, sizeof heat);
-  for (int i = 0; i < ROCKETS; i++) rocket[i].wait = (uint8_t)(i * 10);
-  strncpy(text, overlay ? overlay : "", TEXT_OVERLAY_MAX);
-  text[TEXT_OVERLAY_MAX] = '\0';
-  text_x = WIDTH;
+  if (y0 < 0) y0 = 0;
+  if (h <= 0 || y0 + h > HEIGHT) h = HEIGHT - y0;
+  sc = &slots[slot];
+  memset(sc, 0, sizeof *sc);
+  sc->scene = id;
+  sc->y0 = y0;
+  sc->h = h;
+#if HEIGHT == 64
+  sc->regions = 1;
+  sc->rh = h;
+#else
+  sc->regions = (h > 16) ? 2 : 1;          /* 32-row panel: lines 1 and 3 are separate bands */
+  sc->rh = h / sc->regions;
+#endif
+  sc->m = (sc->rh >= 48) ? &motion_tall : (sc->rh >= 24) ? &motion_half : &motion_short;
+  /* fire rows: a full or top window uses the first part, a bottom window the second */
+  sc->heat = &heat_mem[(y0 == 0) ? 0 : (HEIGHT / 2 + 2)];
+  memset(sc->heat, 0, (size_t)(sc->rh + 2) * WIDTH);
+  sc->ms = FRAME_MS;                       /* first frame right away */
+  for (int i = 0; i < ROCKETS; i++) sc->rocket[i].wait = (uint8_t)(i * 10);
+  strncpy(sc->text, overlay ? overlay : "", TEXT_OVERLAY_MAX);
+  sc->text[TEXT_OVERLAY_MAX] = '\0';
+  sc->text_x = WIDTH;
+  sc->active = 1;
   P_Clear();
   matrix_dirty = 1;
 }
 
-void Scene_Tick(void)
+void Scene_Start(SceneId id, const char *overlay)
 {
-  if (++ms < FRAME_MS) return;
-  ms = 0;
-  switch (scene)
+  slots[1].active = 0;
+  Scene_StartIn(0, id, 0, HEIGHT, overlay);
+}
+
+void Scene_StopSlot(int slot)
+{
+  if (slot >= 0 && slot < SCENE_SLOTS) slots[slot].active = 0;
+}
+
+void Scene_TickSlot(int slot)
+{
+  if (slot < 0 || slot >= SCENE_SLOTS || !slots[slot].active) return;
+  sc = &slots[slot];
+  if (++sc->ms < FRAME_MS) return;
+  sc->ms = 0;
+  switch (sc->scene)
   {
     case SCENE_FIREWORKS: P_Fireworks(); break;
     case SCENE_STARS:     P_Stars(); break;
@@ -599,6 +625,11 @@ void Scene_Tick(void)
     default:              P_Clear(); break;
   }
   P_Overlay();
-  frame++;
+  sc->frame++;
   matrix_dirty = 1;
+}
+
+void Scene_Tick(void)
+{
+  Scene_TickSlot(0);
 }

@@ -25,7 +25,7 @@ SCREENS = ["clock", "countdown", "countup", "end"]
 BAND_ITEMS = ["off", "big", "time", "text", "ticker", "msg", "now", "timer", "info", "date", "clock", "bigtext"]
 SCENES = ["none", "fireworks", "stars", "confetti", "snow", "rainbow",
           "coderain", "plasma", "fire", "warp", "hearts", "balloons"]
-MODES = ["pingpong", "clock", "countdown", "countup", "messages"]
+MODES = ["pingpong", "clock", "countdown", "countup", "messages", "show"]
 
 
 class CommandError(Exception):
@@ -131,6 +131,47 @@ class ScoreBoard:
         if not r.ok:
             raise CommandError(f"{cmd}: {r.error}")
         return r
+
+    # ------------------------------------------------------------ pictures and show
+
+    def pictures(self) -> tuple[list[dict], dict[str, str]]:
+        """[{'id', 'size', 'colours', 'name'}], {'pictures', 'slots', 'free'}"""
+        r = self.run("pic")
+        pics, summary = [], {}
+        for line in r.lines:
+            m = re.match(r"pic=(\d+) size=(\S+) colours=(\d+) name=(.*)$", line)
+            if m:
+                pics.append({"id": int(m.group(1)), "size": m.group(2), "colours": int(m.group(3)),
+                             "name": m.group(4)})
+            else:
+                summary.update(dict(re.findall(r"(\w+)=(\S+)", line)))
+        return pics, summary
+
+    def upload_picture(self, pic, progress=None) -> int:
+        """Send a picture.Picture; returns its id. progress(done, total) after each piece."""
+        from .picture import crc16
+        data = pic.data()
+        r = self.run(f"pic new {pic.w} {pic.h} {len(pic.palette)} {quote(pic.name or 'picture')}")
+        pid = int(r.kv().get("id", "0"))
+        chunk = 64
+        for off in range(0, len(data), chunk):
+            self.run(f"pic data {off} {data[off:off + chunk].hex()}", timeout=8.0)
+            if progress:
+                progress(min(off + chunk, len(data)), len(data))
+        self.run(f"pic end {crc16(data):04X}", timeout=15.0)
+        return pid
+
+    def show(self) -> tuple[list[str], dict[str, str]]:
+        """Step lines ('20s scene:fireworks normal countdown fade'), summary."""
+        r = self.run("show")
+        steps, summary = [], {}
+        for line in r.lines:
+            m = re.match(r"step=\d+ (.*)$", line)
+            if m:
+                steps.append(m.group(1))
+            else:
+                summary.update(dict(re.findall(r"(\w+)=(\S+)", line)))
+        return steps, summary
 
     # ------------------------------------------------------------ helpers
 

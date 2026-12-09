@@ -536,8 +536,8 @@ static const CliCommand system_commands[] = {
   { "mode", "[name|number]", "display mode (saved)", P_Mode,
     "mode            list the modes (* = current)\n"
     "mode clock      switch by name, or by number: mode 2\n"
-    "Modes: 1 pingpong, 2 clock, 3 countdown, 4 countup, 5 messages.\n"
-    "The mode is saved and comes back after a reboot. Keyboard: F1..F5." },
+    "Modes: 1 pingpong, 2 clock, 3 countdown, 4 countup, 5 messages, 6 show.\n"
+    "The mode is saved and comes back after a reboot. Keyboard: F1..F6." },
   { "screen", "[name] [...]", "what each display line shows", P_Screen,
     "screen                            show all layouts (* = line not lit with 32 rows)\n"
     "screen <s> <line> <item>          s: clock countdown countup end, line: 1..4\n"

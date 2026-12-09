@@ -64,6 +64,8 @@ ICON = {
     "bluetooth": "", "usb": "", "refresh": "", "clock": "", "link": "",
     "play": "", "delete": "", "edit": "", "add": "", "power": "",
     "keyboard": "", "board": "",
+    "pictures": "\ue8b9", "show": "\ue786", "up": "\ue70e", "down": "\ue70d", "close": "\ue711",
+    "upload": "\ue898", "pause": "\ue769", "folder": "\ue838",
 }
 
 _icon_family: str | None = None

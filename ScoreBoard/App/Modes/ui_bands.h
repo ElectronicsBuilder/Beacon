@@ -9,6 +9,11 @@
 #include "screen_layout.h"
 #include "matrix.h"
 
+/* Lines drawn (bit n = line n+1): Show mode gives a half to an effect */
+#define BANDS_ALL    0x0Fu
+#define BANDS_TOP    0x03u          /* lines 1-2 (rows 0-31) */
+#define BANDS_BOTTOM 0x0Cu          /* lines 3-4 (rows 32-63) */
+void Bands_SetMask(uint8_t mask);
 void Bands_Enter(ScreenId screen);               /* after the screen was cleared */
 /* Every 1 ms. big: "HH:MM:SS"; big_color: CHANGE_FONT code (WHITE / RED);
  * text: date or label; ticker: 0 = no messages over the text (e.g. countdown end). */

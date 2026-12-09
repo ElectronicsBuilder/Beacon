@@ -21,12 +21,16 @@ python -m scoreboard.gui        # or double-click beacon.pyw
 
 1. Choose **Bluetooth** (Scan finds "Beacon", or the old name "ScoreBoard") or **USB serial** (COM port).
 2. **Connect.** The board clock is set to this PC's time (unless unticked).
-3. Pages (icons on the left, `Ctrl+1`..`8`; `Ctrl+B` hides the side bar):
+3. Pages (icons on the left, `Ctrl+1`..`0`; `Ctrl+B` hides the side bar):
    - **Display**: mode, brightness, refresh rate, remote keyboard.
    - **Screens**: what each display line shows, its colours and font size, with a preview.
    - **Countdown** and **Count-up**: times, texts, scene at zero
      (**Try the scene now** plays it on the board without touching the countdown).
    - **Messages**: add or edit messages, with a preview.
+   - **Show**: the slideshow (Show mode, F6): steps that put a scene, a picture or the
+     normal screen's lines on the top and bottom half for some seconds, in a loop.
+   - **Pictures**: open any image, crop or fit it to 128x64 or 128x32, preview it as
+     the panel shows it and upload it (about 30-60 s over Bluetooth).
    - **Game**: players, start, points.
    - **Console**: any command.
    - **Settings**: clock trim, Bluetooth name and PIN, restart.

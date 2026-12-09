@@ -11,6 +11,7 @@
 #include "ui_menu.h"
 #include "display_test.h"
 #include "scenes.h"
+#include "pic_store.h"
 #include "countdown.h"
 #include "keys.h"
 #include "status_led.h"
@@ -23,6 +24,7 @@ static const AppMode *const modes[] = {
   &mode_countdown,
   &mode_countup,
   &mode_messages,
+  &mode_show,
 };
 #define MODE_COUNT ((int)(sizeof modes / sizeof modes[0]))
 
@@ -111,7 +113,20 @@ void Mode_StopPreview(void)
   if (current >= 0) modes[current]->enter();
 }
 
-int Mode_PreviewingScene(void) { return preview_scene; }
+int Mode_PreviewingScene(void) { return preview_scene > 0 ? preview_scene : 0; }
+
+/* a picture preview uses the same state with preview_scene = -1 */
+int Mode_PreviewPicture(int id, uint32_t seconds)
+{
+  if (Pic_Get(id) == NULL || Menu_Active()) return -1;
+  if (DisplayTest_Active()) DisplayTest_Stop();
+  if (preview_scene == 0 && current >= 0) modes[current]->exit();
+  calculateClearImage();
+  Pic_Draw(id, 0, HEIGHT);
+  preview_scene = -1;
+  preview_ms = seconds * 1000u;
+  return 0;
+}
 
 void Mode_StartTest(void)
 {
@@ -124,7 +139,7 @@ void Mode_Tick(void)
 {
   if (preview_scene != 0)
   {
-    Scene_Tick();
+    if (preview_scene > 0) Scene_Tick();
     if (preview_ms != 0u && --preview_ms == 0u) Mode_StopPreview();
     return;
   }
@@ -158,7 +173,7 @@ void Mode_Key(uint8_t key)
   Led_Flash(LED_ORANGE, 60);
   if (preview_scene != 0)                        /* scene preview: Left/Right other scene */
   {
-    if (key == KB_LEFT || key == KB_RIGHT)
+    if (preview_scene > 0 && (key == KB_LEFT || key == KB_RIGHT))
     {
       int s = preview_scene;
       do s = (s + (key == KB_RIGHT ? 1 : SCENE_COUNT - 1)) % SCENE_COUNT; while (s == SCENE_NONE);

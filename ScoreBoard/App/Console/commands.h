@@ -9,6 +9,7 @@ void CmdGame_Register(void);
 void CmdTimer_Register(void);
 void CmdMsg_Register(void);
 void CmdBle_Register(void);
+void CmdShow_Register(void);      /* show, pic */
 void CmdFlash_Register(void);     /* game players, game stats */
 
 #endif

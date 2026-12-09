@@ -10,6 +10,7 @@
 #include "mode_ui.h"
 #include "ui_bands.h"
 #include "ui_text_edit.h"
+#include "mode_show.h"
 #include "scenes.h"
 #include "msg_store.h"
 #include "clock.h"
@@ -251,7 +252,7 @@ static void P_Update(void)
       Bands_SetSeconds((int)(60u - since % 60u));
     snprintf(end_text, sizeof end_text, "%s", cfg.cd_end[0] ? cfg.cd_end : cfg.cd_label);
     if (dismissed_target == cfg.cd_target) want = VIEW_NORMAL;   /* cleared by the user */
-    else if (EndPlan_Phase(&plan, since) == END_PHASE_SCENE) want = VIEW_SCENE;
+    else if (EndPlan_Phase(&plan, since) == END_PHASE_SCENE && !Show_Active()) want = VIEW_SCENE;   /* in a show: no full-screen scene */
     else if (plan.then == END_THEN_SCREEN) want = VIEW_END;
   }
   if (want != view)

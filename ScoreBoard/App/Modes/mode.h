@@ -44,6 +44,8 @@ void Mode_StartTest(void);                 /* full display test (display_test.c)
 int  Mode_PreviewScene(int scene, uint32_t seconds);
 void Mode_StopPreview(void);
 int  Mode_PreviewingScene(void);           /* SceneId being previewed, 0 = none */
+/* Show a stored picture now (whole screen), like a scene preview. */
+int  Mode_PreviewPicture(int id, uint32_t seconds);
 
 /* the modes (mode_*.c) */
 extern const AppMode mode_pingpong;
@@ -51,6 +53,7 @@ extern const AppMode mode_clock;
 extern const AppMode mode_countdown;
 extern const AppMode mode_countup;
 extern const AppMode mode_messages;
+extern const AppMode mode_show;
 
 /* 1 while the ping-pong game owns the display (legacy radio/serial input is
  * only used then) */

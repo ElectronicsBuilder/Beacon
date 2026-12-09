@@ -36,6 +36,8 @@
 #include "screen_layout.h"
 #include "hm11.h"
 #include "w25q.h"
+#include "pic_store.h"
+#include "mode_show.h"
 #include "version.h"
 #include "cmsis_os.h"
 
@@ -143,6 +145,8 @@ void App_Init(void)
   Timer_Load();                 // countdown / count-up settings
   MsgStore_Load();              // message list
   Screen_Load();                // what each display line shows
+  Pic_Init();                   // stored pictures
+  Show_Load();                  // show steps
   Mode_Init();
 
   /* Console on USART3 */
@@ -152,6 +156,7 @@ void App_Init(void)
   CmdMsg_Register();
   CmdBle_Register();
   CmdFlash_Register();
+  CmdShow_Register();
   Cli_Init();
   Ble_Init();                   // HM-11 Bluetooth: second console port
 }

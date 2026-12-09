@@ -13,6 +13,7 @@
 #include "msg_queue.h"
 #include "text_entry.h"
 #include "end_plan.h"
+#include "show_plan.h"
 
 static int failures, checks;
 
@@ -408,6 +409,44 @@ static void test_work_days(void)
   CHECK(ClockCalc_WorkSeconds(at(2026, 12, 31, 12, 0), at(2027, 1, 4, 12, 0)) == 2u * 86400u);
 }
 
+static void test_show_plan(void)
+{
+  ShowPart p;
+  char text[64];
+  CHECK(ShowPart_Parse("normal", &p) == 0 && p.kind == SHOW_PART_NORMAL);
+  CHECK(ShowPart_Parse("off", &p) == 0 && p.kind == SHOW_PART_OFF);
+  CHECK(ShowPart_Parse("scene:fire", &p) == 0 && p.kind == SHOW_PART_SCENE && p.arg == SCENE_FIRE);
+  CHECK(ShowPart_Parse("scene:none", &p) != 0 && ShowPart_Parse("scene:xyz", &p) != 0);
+  CHECK(ShowPart_Parse("pic:3", &p) == 0 && p.kind == SHOW_PART_PIC && p.arg == 3);
+  CHECK(ShowPart_Parse("pic:", &p) != 0 && ShowPart_Parse("pic:0", &p) != 0 && ShowPart_Parse("pic:3x", &p) != 0);
+  CHECK(ShowPart_Parse("fireworks", &p) != 0);
+
+  ShowStep s;
+  char a0[] = "20", a1[] = "scene:fireworks", a2[] = "normal", a3[] = "clock", a4[] = "cut";
+  char *argv[] = { a0, a1, a2, a3, a4 };
+  CHECK(ShowStep_Parse(3, argv, &s) == 0 && s.secs == 20 && s.screen == SHOW_SCR_COUNTDOWN && s.fade == 1);
+  CHECK(ShowStep_Parse(5, argv, &s) == 0 && s.screen == SHOW_SCR_CLOCK && s.fade == 0);
+  ShowStep_Format(&s, text, sizeof text);
+  CHECK(strcmp(text, "20s scene:fireworks normal clock cut") == 0);
+  char b0[] = "15s", b1[] = "pic:2", b2[] = "scene:plasma";
+  char *argv2[] = { b0, b1, b2 };
+  CHECK(ShowStep_Parse(3, argv2, &s) == 0 && s.secs == 15 && s.top.kind == SHOW_PART_PIC && s.bottom.arg == SCENE_PLASMA);
+  char c0[] = "0", c1[] = "4000";
+  char *bad1[] = { c0, a1, a2 }, *bad2[] = { c1, a1, a2 }, *bad3[] = { a0, a1, a2, b0 };
+  CHECK(ShowStep_Parse(3, bad1, &s) != 0 && ShowStep_Parse(3, bad2, &s) != 0 && ShowStep_Parse(4, bad3, &s) != 0);
+  CHECK(ShowStep_Parse(2, argv, &s) != 0);
+
+  ShowPlan plan = { 0 };
+  CHECK(ShowPlan_Valid(&plan));
+  plan.count = 1;
+  plan.step[0] = s;
+  CHECK(ShowPlan_Valid(&plan));
+  plan.step[0].secs = 0;
+  CHECK(!ShowPlan_Valid(&plan));
+  plan.count = SHOW_STEPS_MAX + 1;
+  CHECK(!ShowPlan_Valid(&plan));
+}
+
 int main(void)
 {
   test_clock();
@@ -420,6 +459,7 @@ int main(void)
   test_text_entry();
   test_playlist_and_end_plan();
   test_work_days();
+  test_show_plan();
   printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

@@ -196,7 +196,7 @@ static void P_PrintLines(const char *text, const char *indent)
 
 static const char keys_help[] =
   "USB keyboard (any mode):\n"
-  "  F1..F5     modes: 1 ping-pong, 2 clock, 3 countdown, 4 count-up, 5 messages\n"
+  "  F1..F6     modes: 1 ping-pong, 2 clock, 3 countdown, 4 count-up, 5 messages, 6 show\n"
   "  F12        settings menu: Up/Down item, Left/Right or digits change, Enter/ESC close\n"
   "             (message gap/time, ticker, order, countdown end scene, brightness)\n"
   "  F11        full display test (~30 s, any key stops it)\n"

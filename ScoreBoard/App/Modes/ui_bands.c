@@ -46,6 +46,9 @@ static Band bands[SCREEN_BANDS];
 static int hg_top = -1;      /* hourglass: seconds of sand in the top bulb */
 static ScreenId screen;
 static uint32_t layout_changes;
+static uint8_t band_mask = BANDS_ALL;
+
+void Bands_SetMask(uint8_t mask) { band_mask = mask & BANDS_ALL; }
 
 /* top row of a line on the image, -1 = not shown */
 static int32_t P_Y(int b)
@@ -422,7 +425,7 @@ void Bands_Enter(ScreenId sc)
     const BandCfg *cfg = &l->band[b];
     int32_t y = P_Y(b);
     band->count = 0;
-    if (y < 0) continue;
+    if (y < 0 || !(band_mask & (1u << b))) continue;   /* not lit, or given to an effect */
     band->bg = cfg->bg;
     Matrix_SetBackColor((MatrixColor)band->bg);
     P_ClearRows(y, 16);
@@ -529,7 +532,7 @@ void Bands_Tick(const char *big, uint8_t big_color, const char *text, int ticker
 {
   if (layout_changes != Screen_Changes())          /* changed from the console */
   {
-    calculateClearImage();
+    if (band_mask == BANDS_ALL) calculateClearImage();   /* else Bands_Enter clears its own lines */
     Bands_Enter(screen);
   }
   for (int b = 0; b < SCREEN_BANDS; b++)

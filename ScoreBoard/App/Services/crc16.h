@@ -8,5 +8,7 @@
 #include <stddef.h>
 
 uint16_t Crc16(const void *data, size_t len);
+/* in pieces: crc = 0xFFFF, then crc = Crc16Update(crc, piece, n) for each piece */
+uint16_t Crc16Update(uint16_t crc, const void *data, size_t len);
 
 #endif
