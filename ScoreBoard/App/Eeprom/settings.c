@@ -20,6 +20,8 @@
 #define SETTINGS_ADDR_CU_DAYS     0x0F05u
 #define SETTINGS_ADDR_REFRESH     0x0F06u   /* 2 bytes, BCM unit; 0xFFFF = default */
 #define SETTINGS_ADDR_LED         0x0F08u   /* board LED brightness %, 0xFF = default */
+#define SETTINGS_ADDR_CD_WORK     0x0F0Au   /* countdown: working days only (1), 0xFF = off */
+#define SETTINGS_ADDR_CU_WORK     0x0F0Bu   /* count-up: working days only (1), 0xFF = off */
 #define SETTINGS_ADDR_HEARTBEAT   0x0F09u   /* green LED: 0 fade, 1 blink, 0xFF = default */
 #define SETTINGS_MARKER           0xB7u
 #define SETTINGS_SAVE_DELAY_MS    2000u
@@ -30,6 +32,7 @@ static int      saved_mode = -1;
 static uint8_t  mode_value = 0xFFu;
 static uint8_t  trim_value = 0xFFu;
 static uint8_t  days_value[2] = { 0xFFu, 0xFFu };   /* countdown, count-up */
+static uint8_t  work_value[2] = { 0xFFu, 0xFFu };   /* countdown, count-up: working days */
 
 void Settings_Load(void)
 {
@@ -63,6 +66,10 @@ void Settings_Load(void)
   if (days >= 0) days_value[0] = (uint8_t)days;
   days = Eeprom24_ReadByte(EE24_ADDR_0, SETTINGS_ADDR_CU_DAYS);
   if (days >= 0) days_value[1] = (uint8_t)days;
+  int16_t work = Eeprom24_ReadByte(EE24_ADDR_0, SETTINGS_ADDR_CD_WORK);
+  if (work >= 0) work_value[0] = (uint8_t)work;
+  work = Eeprom24_ReadByte(EE24_ADDR_0, SETTINGS_ADDR_CU_WORK);
+  if (work >= 0) work_value[1] = (uint8_t)work;
   int16_t mode = Eeprom24_ReadByte(EE24_ADDR_0, SETTINGS_ADDR_MODE);
   if (mode >= 0 && mode < 0xFF)
   {
@@ -125,6 +132,17 @@ void Settings_SetDays(int countup, uint8_t on)
   P_Changed();
 }
 
+int Settings_GetWorkDays(int countup)
+{
+  return work_value[countup ? 1 : 0] == 1u;     /* default (0xFF) off: every day counts */
+}
+
+void Settings_SetWorkDays(int countup, uint8_t on)
+{
+  work_value[countup ? 1 : 0] = on ? 1u : 0u;
+  P_Changed();
+}
+
 static void P_Write(uint16_t addr, uint8_t value)
 {
   if (Eeprom24_ReadByte(EE24_ADDR_0, addr) != value)
@@ -147,6 +165,8 @@ void Settings_Poll(void)
     P_Write(SETTINGS_ADDR_RTC_TRIM, trim_value);
     P_Write(SETTINGS_ADDR_CD_DAYS, days_value[0]);
     P_Write(SETTINGS_ADDR_CU_DAYS, days_value[1]);
+    P_Write(SETTINGS_ADDR_CD_WORK, work_value[0]);
+    P_Write(SETTINGS_ADDR_CU_WORK, work_value[1]);
     P_Write(SETTINGS_ADDR_MARKER, SETTINGS_MARKER);
   }
 }

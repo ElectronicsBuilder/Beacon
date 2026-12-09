@@ -159,12 +159,14 @@ static int P_Cd(int argc, char **argv)
       ClockTime t;
       Clock_Get(&t);
       now = ClockCalc_ToSeconds(&t);
-      Timer_SetCountdown(now + dur);
+      Timer_SetCountdown(Settings_GetWorkDays(0) ? ClockCalc_AddWorkSeconds(now, dur) : now + dur);
       P_Show(Mode_Find("countdown"));
     }
     else if (strcmp(argv[1], "label") == 0 && argc == 3) Timer_SetCountdownLabel(argv[2]);
     else if (strcmp(argv[1], "days") == 0 && argc == 3 && (!strcmp(argv[2], "on") || !strcmp(argv[2], "off")))
       Settings_SetDays(0, strcmp(argv[2], "on") == 0);
+    else if (strcmp(argv[1], "workdays") == 0 && argc == 3 && (!strcmp(argv[2], "on") || !strcmp(argv[2], "off")))
+      Settings_SetWorkDays(0, strcmp(argv[2], "on") == 0);
     else if (strcmp(argv[1], "end") == 0 && argc == 3)   Timer_SetCountdownEnd(argv[2]);
     else if (strcmp(argv[1], "clear") == 0)
     {
@@ -172,7 +174,7 @@ static int P_Cd(int argc, char **argv)
       Timer_SetCountdownLabel("");
       Timer_SetCountdownEnd("");
     }
-    else return Cli_Error("usage: cd [set <date/time> | in <duration> | label <text> | end <text> | clear]");
+    else return Cli_Error("usage: cd [set <date/time> | in <duration> | label <text> | end <text> | days on|off | workdays on|off | clear]");
     if (strcmp(argv[1], "set") == 0 || strcmp(argv[1], "in") == 0)
     {
       char text[24] = "";
@@ -187,6 +189,7 @@ static int P_Cd(int argc, char **argv)
   P_PrintDuration("remaining", Timer_Remaining(&secs), secs);
   Cli_Printf("label=%s", c->cd_label);
   Cli_Printf("days=%s", Settings_GetDays(0) ? "on" : "off");
+  Cli_Printf("workdays=%s", Settings_GetWorkDays(0) ? "on" : "off");
   Cli_Printf("end=%s", c->cd_end);
   return 0;
 }
@@ -217,12 +220,14 @@ static int P_Cu(int argc, char **argv)
     else if (strcmp(argv[1], "label") == 0 && argc == 3)  Timer_SetCountupLabel(argv[2]);
     else if (strcmp(argv[1], "days") == 0 && argc == 3 && (!strcmp(argv[2], "on") || !strcmp(argv[2], "off")))
       Settings_SetDays(1, strcmp(argv[2], "on") == 0);
+    else if (strcmp(argv[1], "workdays") == 0 && argc == 3 && (!strcmp(argv[2], "on") || !strcmp(argv[2], "off")))
+      Settings_SetWorkDays(1, strcmp(argv[2], "on") == 0);
     else if (strcmp(argv[1], "clear") == 0)
     {
       Timer_StartCountup(0);
       Timer_SetCountupLabel("");
     }
-    else return Cli_Error("usage: cu [start [date/time] | stop | resume | label <text> | clear]");
+    else return Cli_Error("usage: cu [start [date/time] | stop | resume | label <text> | days on|off | workdays on|off | clear]");
   }
   uint32_t secs;
   P_PrintTime("start", c->cu_start);
@@ -230,6 +235,7 @@ static int P_Cu(int argc, char **argv)
   Cli_Printf("state=%s", c->cu_start == 0u ? "none" : (c->cu_stopped_at ? "stopped" : "running"));
   Cli_Printf("label=%s", c->cu_label);
   Cli_Printf("days=%s", Settings_GetDays(1) ? "on" : "off");
+  Cli_Printf("workdays=%s", Settings_GetWorkDays(1) ? "on" : "off");
   return 0;
 }
 
@@ -277,6 +283,9 @@ static const CliCommand timer_commands[] = {
     "cd label \"NEW YEAR\"             text while counting (\"\" = none)\n"
     "cd days on|off                  also the days before the label (49D NEW YEAR);\n"
     "                                the big digits show 49D 05:12 anyway\n"
+    "cd workdays on|off              count Monday..Friday only: the countdown pauses\n"
+    "                                over the weekend, 49D = 49 working days, and\n"
+    "                                cd in 5d = 5 working days\n"
     "cd end \"HAPPY NEW YEAR\"         text at zero (\"\" = none)\n"
     "cd after                        what happens at zero:\n"
     "cd after scene <name> [s|inf]   fireworks stars confetti snow rainbow\n"
@@ -288,7 +297,8 @@ static const CliCommand timer_commands[] = {
     "cd dismiss                      at zero: stop the scene and messages (keyboard C/Del)\n"
     "cd clear                        remove the countdown\n"
     "Setting it switches to Countdown mode. Keyboard (F3): Enter = setup (end time,\n"
-    "label, end text), T time, L label, E end text, C or Del clears the end show;\n"
+    "label, end text), T time, L label, E end text, W working days on/off,\n"
+    "C or Del clears the end show;\n"
     "F12 menu: end scene, scene time, after scene." },
   { "cu", "[start|stop|...]", "count-up", P_Cu,
     "cu                                  show start, elapsed, state, label\n"
@@ -298,9 +308,10 @@ static const CliCommand timer_commands[] = {
     "cu stop | cu resume                 pause / continue from the shown time\n"
     "cu label \"SHIFT\"                    text with the time\n"
     "cu days on|off                      days before the label, or label only\n"
+    "cu workdays on|off                  count Monday..Friday only (weekends skipped)\n"
     "cu clear                            remove the count-up\n"
     "Starting it switches to Count-up mode. Keyboard (F4): Enter = setup (start,\n"
-    "label), T start, L label, S stop/resume, R restart." },
+    "label), T start, L label, S stop/resume, R restart, W working days on/off." },
 };
 
 void CmdTimer_Register(void)

@@ -372,6 +372,42 @@ static void test_playlist_and_end_plan(void)
   CHECK(!EndPlan_Valid(&p));
 }
 
+static uint32_t at(uint16_t y, uint8_t mo, uint8_t d, uint8_t h, uint8_t mi)
+{
+  ClockTime t = { y, mo, d, h, mi, 0, 0 };
+  return ClockCalc_ToSeconds(&t);
+}
+
+static void test_work_days(void)
+{
+  /* 2000-01-01 is a Saturday (the maths relies on it) */
+  CHECK(ClockCalc_Weekday(2000, 1, 1) == 6);
+  /* 2026-12-11 is a Friday, 12-14 a Monday */
+  CHECK(ClockCalc_Weekday(2026, 12, 11) == 5 && ClockCalc_Weekday(2026, 12, 14) == 1);
+  uint32_t fri17 = at(2026, 12, 11, 17, 0), mon09 = at(2026, 12, 14, 9, 0);
+  CHECK(ClockCalc_WorkSeconds(fri17, mon09) == 16u * 3600u);            /* 7 h Friday + 9 h Monday */
+  CHECK(ClockCalc_WorkSeconds(mon09, fri17) == 0u);                     /* backwards: 0 */
+  uint32_t sat = at(2026, 12, 12, 10, 0), sun = at(2026, 12, 13, 22, 0);
+  CHECK(ClockCalc_WorkSeconds(sat, sun) == 0u);                         /* weekend only */
+  CHECK(ClockCalc_WorkSeconds(sat, mon09) == 9u * 3600u);
+  /* one calendar week = 5 working days, from any day */
+  for (uint8_t d = 7; d <= 13; d++)
+  {
+    uint32_t a = at(2026, 12, d, 12, 0);
+    CHECK(ClockCalc_WorkSeconds(a, a + 7u * 86400u) == 5u * 86400u);
+  }
+  /* adding working time skips the weekend and is the inverse of counting */
+  CHECK(ClockCalc_AddWorkSeconds(fri17, 16u * 3600u) == mon09);
+  CHECK(ClockCalc_AddWorkSeconds(at(2026, 12, 14, 0, 0), 5u * 86400u) == at(2026, 12, 21, 0, 0));
+  CHECK(ClockCalc_AddWorkSeconds(sat, 3600u) == at(2026, 12, 14, 1, 0));  /* weekend start: Monday */
+  for (uint32_t s = 0; s < 20u * 86400u; s += 7777u)
+  {
+    CHECK(ClockCalc_WorkSeconds(mon09, ClockCalc_AddWorkSeconds(mon09, s)) == s);
+  }
+  /* across a year end (2026-12-31 Thursday -> 2027-01-04 Monday) */
+  CHECK(ClockCalc_WorkSeconds(at(2026, 12, 31, 12, 0), at(2027, 1, 4, 12, 0)) == 2u * 86400u);
+}
+
 int main(void)
 {
   test_clock();
@@ -383,6 +419,7 @@ int main(void)
   test_msg_queue();
   test_text_entry();
   test_playlist_and_end_plan();
+  test_work_days();
   printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

@@ -24,6 +24,8 @@ int  Settings_GetRtcTrim(void);           /* 1 = on */
 void Settings_SetRtcTrim(uint8_t on);     /* saved 2 s later */
 int  Settings_GetDays(int countup);       /* 1 = show the days with the label */
 void Settings_SetDays(int countup, uint8_t on);
+int  Settings_GetWorkDays(int countup);   /* 1 = count Monday..Friday only */
+void Settings_SetWorkDays(int countup, uint8_t on);
 void Settings_Poll(void);                 /* App task: performs the delayed save */
 
 #endif

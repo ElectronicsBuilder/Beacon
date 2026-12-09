@@ -75,6 +75,33 @@ uint32_t ClockCalc_ToSeconds(const ClockTime *t)
   return ((days * 24u + t->hour) * 60u + t->minute) * 60u + t->second;
 }
 
+/* Working time. Day 0 (2000-01-01) is a Saturday, so every block of 7 days
+ * from day 0 starts on a Saturday: days 0-1 of a block are the weekend,
+ * days 2-6 (Monday..Friday) are working days. */
+#define DAY_S       86400u
+#define WEEK_WORK_S (5u * DAY_S)
+
+/* working seconds from 2000-01-01 00:00 to t */
+static uint32_t P_WorkSince2000(uint32_t t)
+{
+  uint32_t day = t / DAY_S, weeks = day / 7u, d = day % 7u;
+  uint32_t w = weeks * WEEK_WORK_S + (d > 2u ? d - 2u : 0u) * DAY_S;
+  if (d >= 2u) w += t % DAY_S;                       /* today is a working day */
+  return w;
+}
+
+uint32_t ClockCalc_WorkSeconds(uint32_t from, uint32_t to)
+{
+  return to > from ? P_WorkSince2000(to) - P_WorkSince2000(from) : 0u;
+}
+
+uint32_t ClockCalc_AddWorkSeconds(uint32_t start, uint32_t secs)
+{
+  uint32_t w = P_WorkSince2000(start) + secs;
+  uint32_t weeks = w / WEEK_WORK_S, rem = w % WEEK_WORK_S;
+  return weeks * 7u * DAY_S + (2u + rem / DAY_S) * DAY_S + rem % DAY_S;
+}
+
 void ClockCalc_FromSeconds(uint32_t s, ClockTime *t)
 {
   uint32_t days = s / 86400u;

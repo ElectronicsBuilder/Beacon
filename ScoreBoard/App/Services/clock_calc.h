@@ -25,6 +25,12 @@ uint32_t ClockCalc_FormatDuration(uint32_t secs, char *hms, size_t len);
  * "49D 05:12", "123D 05:12", "1234D 05H"; returns the days */
 uint32_t ClockCalc_FormatBig(uint32_t secs, char *buf, size_t len);
 
+/* Working days (Monday..Friday; Saturday and Sunday are skipped):
+ * seconds of working time from "from" to "to" (0 if to <= from), and the
+ * moment that is "secs" of working time after "start". */
+uint32_t ClockCalc_WorkSeconds(uint32_t from, uint32_t to);
+uint32_t ClockCalc_AddWorkSeconds(uint32_t start, uint32_t secs);
+
 /* "1h30m", "2d", "45s", "90" (bare number = minutes) -> seconds; 0 = ok */
 int      ClockCalc_ParseDuration(const char *s, uint32_t *secs);
 

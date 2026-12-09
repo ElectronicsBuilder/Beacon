@@ -136,7 +136,8 @@ int Timer_Remaining(uint32_t *secs)
 {
   uint32_t now;
   if (cfg.cd_target == 0u || P_Now(&now) != 0) return -1;
-  *secs = (cfg.cd_target > now) ? cfg.cd_target - now : 0u;
+  if (Settings_GetWorkDays(0)) *secs = ClockCalc_WorkSeconds(now, cfg.cd_target);   /* Mon..Fri only */
+  else *secs = (cfg.cd_target > now) ? cfg.cd_target - now : 0u;
   return 0;
 }
 
@@ -145,7 +146,8 @@ int Timer_Elapsed(uint32_t *secs)
   uint32_t now;
   if (cfg.cu_start == 0u || P_Now(&now) != 0) return -1;
   if (cfg.cu_stopped_at != 0u) now = cfg.cu_stopped_at;
-  *secs = (now > cfg.cu_start) ? now - cfg.cu_start : 0u;
+  if (Settings_GetWorkDays(1)) *secs = ClockCalc_WorkSeconds(cfg.cu_start, now);   /* Mon..Fri only */
+  else *secs = (now > cfg.cu_start) ? now - cfg.cu_start : 0u;
   return 0;
 }
 
@@ -170,6 +172,8 @@ static uint32_t dismissed_target;       /* end show stopped for this target (C /
 typedef enum { ED_NONE, ED_TIME, ED_LABEL, ED_END } EditStep;
 static EditStep editing;
 static uint8_t guided;                  /* 1 = Enter setup: go on to the next step */
+static uint32_t notice_until;           /* W key: "WORKING DAYS ON/OFF" shown until this tick */
+static const char *notice;
 
 static void P_Update(void)
 {
@@ -231,6 +235,10 @@ static void P_Update(void)
       was_running = (int8_t)running;
     }
   }
+  if (notice != NULL && (int32_t)(notice_until - osKernelGetTickCount()) > 0)
+  {
+    snprintf(text, text_len, "%s", notice);    /* W key feedback */
+  }
   at_zero = (uint8_t)(!countup && big_color == RED);
 
   /* after zero: scene, then hold or the end screen */
@@ -238,7 +246,7 @@ static void P_Update(void)
   uint32_t now;
   if (at_zero && P_Now(&now) == 0)
   {
-    uint32_t since = now - cfg.cd_target;
+    uint32_t since = now > cfg.cd_target ? now - cfg.cd_target : 0u;   /* working days: zero may come early */
     if (ClockCalc_FormatBig(since, since_big, sizeof since_big) > 0u && !countup)
       Bands_SetSeconds((int)(60u - since % 60u));
     snprintf(end_text, sizeof end_text, "%s", cfg.cd_end[0] ? cfg.cd_end : cfg.cd_label);
@@ -444,6 +452,15 @@ static void P_Key(uint8_t key)
   else if (!countup && (key == 'c' || key == 'C' || key == KB_DEL))
   {
     if (Timer_DismissEnd() == 0) LOG_I("Countdown end show cleared from the keyboard");
+  }
+  else if (key == 'w' || key == 'W')
+  {
+    uint8_t on = (uint8_t)!Settings_GetWorkDays(countup);
+    Settings_SetWorkDays(countup, on);
+    notice = on ? "WORKING DAYS ON" : "WORKING DAYS OFF";
+    notice_until = osKernelGetTickCount() + 2000u;
+    LOG_I("%s: working days %s", countup ? "Count-up" : "Countdown", on ? "on" : "off");
+    P_Draw();
   }
   else if (countup && (key == 'r' || key == 'R') && P_Now(&now) == 0)
   {

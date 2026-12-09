@@ -782,7 +782,13 @@ class App(ctk.CTk):
         ctk.CTkCheckBox(f, text="Also show the days with the label (49D LABEL)", variable=self.cd_days,
                         command=lambda: self.run(f"cd days {'on' if self.cd_days.get() else 'off'}",
                                                  note="Countdown label setting saved", refresh=self._load_timers)
-                        ).grid(row=3, column=1, sticky="w", padx=6, pady=(4, 10))
+                        ).grid(row=3, column=1, sticky="w", padx=6, pady=(4, 4))
+        self.cd_work = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(f, text="Working days only (skip Saturday and Sunday)", variable=self.cd_work,
+                        command=lambda: self.run(f"cd workdays {'on' if self.cd_work.get() else 'off'}",
+                                                 note="Countdown: working days " + ("on" if self.cd_work.get() else "off"),
+                                                 refresh=self._load_timers)
+                        ).grid(row=4, column=1, sticky="w", padx=6, pady=(0, 10))
         ctk.CTkButton(f, text="Save texts", command=lambda: self.run(
             [f"cd label {quote(self.cd_label.get())}", f"cd end {quote(self.cd_end.get())}"],
             note="Countdown texts saved", refresh=self._load_timers)).grid(row=1, column=2, rowspan=2, padx=10)
@@ -886,7 +892,13 @@ class App(ctk.CTk):
         ctk.CTkCheckBox(f, text="Also show the days with the label", variable=self.cu_days,
                         command=lambda: self.run(f"cu days {'on' if self.cu_days.get() else 'off'}",
                                                  note="Count-up label setting saved", refresh=self._load_timers)
-                        ).grid(row=2, column=0, sticky="w", padx=10, pady=(0, 10))
+                        ).grid(row=2, column=0, sticky="w", padx=12, pady=(0, 4))
+        self.cu_work = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(f, text="Working days only (skip Saturday and Sunday)", variable=self.cu_work,
+                        command=lambda: self.run(f"cu workdays {'on' if self.cu_work.get() else 'off'}",
+                                                 note="Count-up: working days " + ("on" if self.cu_work.get() else "off"),
+                                                 refresh=self._load_timers)
+                        ).grid(row=3, column=0, sticky="w", padx=12, pady=(0, 10))
 
         f = self._section(tab, "")
         ctk.CTkButton(f, text="Show count-up", command=lambda: self.run("mode countup", refresh=self.refresh_status)
@@ -919,6 +931,8 @@ class App(ctk.CTk):
                 entry.insert(0, value)
         self.cd_days.set(cd.get("days", "off") == "on")
         self.cu_days.set(cu.get("days", "off") == "on")
+        self.cd_work.set(cd.get("workdays", "off") == "on")
+        self.cu_work.set(cu.get("workdays", "off") == "on")
         self.cu_info.configure(text=f"start {cu.get('start', '-')}   elapsed {cu.get('elapsed', '-')}   {cu.get('state', '')}")
 
     # ------------------------------------------------------------ Messages
